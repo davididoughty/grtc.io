@@ -444,7 +444,7 @@ function bookingDescription_(o) {
   var L = [];
   L.push('PASS        ' + o.id);
   if (o.type === 'site') {
-    L.push('APPOINTMENT ' + dayLabel_(new Date(o.start)) + ' · ' + o.windowLabel);
+    L.push('APPOINTMENT ' + dayLabel_(new Date(o.start)) + ' · ' + timeLabel_(new Date(o.start)));
     L.push('ADDRESS     ✓ ' + o.verifiedAddress + (o.unit ? ' · ' + o.unit : ''));
     L.push('ZONE / FEE  ' + (o.fee ? '$' + o.fee + ' travel fee agreed ' + fmt(new Date(o.feeAgreedAt), 'MMM d h:mm a') : 'Home area · no travel fee'));
     if (o.parking) L.push('GETTING IN  ' + o.parking);
@@ -500,7 +500,7 @@ function pickSlot_(p) {
     syncTravel_(o);
   } finally { lock.releaseLock(); }
   sendApprovalRequest_(o);
-  return page_('Got it', 'Thanks, ' + esc_(o.name) + '. ' + dayLabel_(new Date(o.start)) + ', ' + o.windowLabel + ' is held for you. David will confirm shortly.');
+  return page_('Got it', 'Thanks, ' + esc_(o.name) + '. ' + dayLabel_(new Date(o.start)) + ', ' + timeLabel_(new Date(o.start)) + ' is held for you. David will confirm shortly.');
 }
 
 // ---------------------------------------------------------------- admin (signed-in owner only)
@@ -532,7 +532,7 @@ function upcoming_() {
   var now = new Date();
   return rows_().filter(function (r) { return r.start && new Date(r.start) > new Date(now.getTime() - 86400000) && ['REQUESTED', 'CONFIRMED', 'VERIFIED', 'BOOKED', 'EXPIRED'].indexOf(r.status) > -1; })
     .sort(function (a, b) { return new Date(a.start) - new Date(b.start); })
-    .map(function (r) { return { id: r.id, status: r.status, type: r.type, name: r.name, org: r.org, when: dayLabel_(new Date(r.start)) + ' · ' + (r.type === 'site' ? r.windowLabel : timeLabel_(new Date(r.start))) }; });
+    .map(function (r) { return { id: r.id, status: r.status, type: r.type, name: r.name, org: r.org, when: dayLabel_(new Date(r.start)) + ' · ' + (r.type === 'site' ? timeLabel_(new Date(r.start)) : timeLabel_(new Date(r.start))) }; });
 }
 function guard_() { if (!isOwner_()) throw new Error('Not authorised'); }
 

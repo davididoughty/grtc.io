@@ -23,7 +23,7 @@ function kv_(rows) {
   }).join('') + '</table>';
 }
 function passCard_(o, label, color) {
-  var when = o.type === 'site' ? dayLabel_(new Date(o.start)) + ' · ' + o.windowLabel : dayLabel_(new Date(o.start)) + ' · ' + timeLabel_(new Date(o.start));
+  var when = o.type === 'site' ? dayLabel_(new Date(o.start)) + ' · ' + timeLabel_(new Date(o.start)) : dayLabel_(new Date(o.start)) + ' · ' + timeLabel_(new Date(o.start));
   var what = o.type === 'site' ? 'On-site walk-through · ' + esc_(o.verifiedAddress) + (o.unit ? ', ' + esc_(o.unit) : '') : (o.type === 'video' ? 'Video visit on Google Meet' : 'Phone call · David calls you');
   return '<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;background:' + BRAND.night + ';border-radius:14px;margin:12px 0"><tr><td style="padding:20px 22px;color:#fff">' +
     '<div style="font:600 11px monospace;letter-spacing:.12em;color:' + (color || '#3fbf6f') + '">● ' + esc_(label) + ' · ' + esc_(o.id) + '</div>' +
@@ -67,13 +67,13 @@ function sendConfirmEmail_(o) {
   var link = publicLink_({ action: 'confirm', id: o.id, t: o.token });
   mail_(o.email, 'Confirm your Tech Check request', emailShell_('Is this you, ' + first_(o.name) + '?',
     p_('To keep scheduling secure for you and for us, we confirm every new request by email. Tap below and it goes straight to David.') +
-    p_('Your time (<b>' + esc_(dayLabel_(new Date(o.start))) + ', ' + esc_(o.windowLabel) + '</b>) is held for ' + num('EMAIL_CONFIRM_MINUTES') + ' minutes.') +
+    p_('Your time (<b>' + esc_(dayLabel_(new Date(o.start))) + ', ' + esc_(timeLabel_(new Date(o.start))) + '</b>) is held for ' + num('EMAIL_CONFIRM_MINUTES') + ' minutes.') +
     btn_('Confirm my request', link) + small_('Didn\'t request this? Ignore this email and nothing will be booked.')));
 }
 
 function sendRequestReceived_(o) {
   var soon = o.callFirst === 'yes';
-  mail_(o.email, 'We\'ve got your request: ' + dayLabel_(new Date(o.start)) + ', ' + o.windowLabel, emailShell_('Thanks, ' + first_(o.name) + '. Your time is held.',
+  mail_(o.email, 'We\'ve got your request: ' + dayLabel_(new Date(o.start)) + ', ' + timeLabel_(new Date(o.start)), emailShell_('Thanks, ' + first_(o.name) + '. Your time is held.',
     p_('David personally confirms every in-person visit, usually within a few business hours. ' + (soon ? 'Because your visit is coming up soon, he\'ll give you a quick call to confirm it, so we don\'t miss you.' : 'Then he\'ll give you a quick call to go over the details, within one business day, usually sooner.')) +
     passCard_(o, 'REQUESTED', '#d4b678') +
     kv_([['TRAVEL FEE', o.fee ? '$' + esc_(o.fee) + ' · agreed ' + esc_(fmt(new Date(o.feeAgreedAt), 'MMM d, h:mm a')) : 'None · home area'], ['PAYMENT', o.fee ? payChips_() : '']]) +
@@ -95,7 +95,7 @@ function sendConfirmed_(o, opt) {
     ? 'Good news. Although your request window had passed, your original time was still open, and David has confirmed it. We\'re glad we can still be there for you.'
     : 'David has confirmed your visit.' + (on('FEATURE_CALL_GATE') && o.returning !== 'yes' ? ' He\'ll give you a quick call to go over the details, within one business day, usually sooner.' : '');
   var feeRow = opt.waived ? 'Waived · see you then' : (o.fee ? '$' + esc_(o.fee) + ' · agreed ' + esc_(fmt(new Date(o.feeAgreedAt), 'MMM d, h:mm a')) + ' · paid at the visit' : 'None · home area');
-  mail_(o.email, 'Confirmed by David: ' + dayLabel_(new Date(o.start)) + ' at ' + o.windowLabel, emailShell_('You\'re on the calendar, ' + first_(o.name) + '.',
+  mail_(o.email, 'Confirmed by David: ' + dayLabel_(new Date(o.start)) + ' at ' + timeLabel_(new Date(o.start)), emailShell_('You\'re on the calendar, ' + first_(o.name) + '.',
     p_(intro) + (o.customerNote ? '<div style="padding:14px 16px;border-radius:12px;background:' + BRAND.pale + ';font-style:italic;margin:0 0 12px">"' + esc_(o.customerNote) + '"</div>' : '') +
     passCard_(o, 'CONFIRMED BY DAVID') +
     kv_([['ACCESS', esc_([o.equipLoc, o.equipAccess].filter(String).join(' · '))], ['TRAVEL FEE', feeRow], ['PAYMENT', payChips_()]]) +
@@ -166,7 +166,7 @@ function sendWelcomeBack_(person, last, nextDate) {
 // -------------------------------------------------------------- emails to David
 function sendApprovalRequest_(o) {
   var rows = [
-    ['WHEN', esc_(dayLabel_(new Date(o.start))) + ' · ' + esc_(o.windowLabel) + (o.callFirst === 'yes' ? ' · <b>48–60 h out: call to confirm</b>' : '')],
+    ['WHEN', esc_(dayLabel_(new Date(o.start))) + ' · ' + esc_(timeLabel_(new Date(o.start))) + (o.callFirst === 'yes' ? ' · <b>48–60 h out: call to confirm</b>' : '')],
     ['PREFERRED', o.prefs && JSON.parse(o.prefs).length > 1 ? esc_(JSON.parse(o.prefs).map(function (s) { return dayLabel_(new Date(s)) + ' ' + windowLabel_(new Date(s)); }).join(' / ')) : ''],
     ['ADDRESS', '✓ ' + esc_(o.verifiedAddress) + (o.unit ? ', ' + esc_(o.unit) : '')],
     ['ZONE', 'About ' + esc_(o.driveMin) + ' min · ' + (o.fee ? '$' + esc_(o.fee) + ' fee agreed' : 'no travel fee')],
