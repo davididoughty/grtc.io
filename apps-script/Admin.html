@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  :root { --ink:#182521; --forest:#1c4536; --gold:#b59553; --muted:#62706b; --pale:#f8f7f3; --line:#d9c79e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--pale); color: var(--ink); font: 16px/1.5 Inter, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 20px 16px 60px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: -.03em; }
+  .sub { color: var(--muted); margin: 0; }
+  .pill { align-self: flex-start; display: inline-flex; gap: 8px; align-items: center; padding: 6px 12px; border-radius: 999px; background: #0f1f19; color: #fff; font-size: 12px; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: #3fbf6f; }
+  .card { background: #fff; border: 1px solid rgba(24,37,33,.1); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .flag { padding: 10px 12px; border-radius: 12px; font-size: 14px; }
+  .ok { background: #eaf4ee; color: #1f7a45; } .warn { background: #fbf7ec; color: #8a5f1a; } .info { background: #f1efe7; color: #4d5c55; }
+  dl { margin: 0; display: grid; grid-template-columns: 110px 1fr; gap: 8px 10px; font-size: 14px; }
+  dt { font: 600 11px/1.6 ui-monospace, monospace; letter-spacing: .08em; color: var(--muted); }
+  dd { margin: 0; }
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
+  input[type=text], textarea { font: inherit; padding: 10px 12px; border: 1px solid #bec9c1; border-radius: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  button, .btn { font: 600 15px Inter, sans-serif; min-height: 48px; padding: 0 20px; border-radius: 999px; border: 1px solid var(--forest); background: var(--forest); color: #fff; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+  button.alt, .btn.alt { background: #fff; color: var(--forest); border-color: var(--line); }
+  button.gold { background: var(--gold); border-color: var(--gold); color: var(--ink); }
+  button:disabled { opacity: .5; cursor: wait; }
+  #msg { min-height: 24px; font-weight: 600; color: var(--forest); }
+  .list a { display: flex; justify-content: space-between; gap: 10px; padding: 12px 14px; background: #fff; border: 1px solid rgba(24,37,33,.1); border-radius: 14px; color: var(--ink); text-decoration: none; }
+  .status { font: 600 11px ui-monospace, monospace; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <span class="pill"><i></i>Signed in as GRTC</span>
+
+<? if (view === 'list') { ?>
+  <h1>Upcoming bookings</h1>
+  <div class="list" style="display:flex;flex-direction:column;gap:8px">
+  <? for (var i = 0; i < list.length; i++) { var r = list[i]; ?>
+    <a href="<?= adminUrl ?>?page=approve&id=<?= r.id ?>"><span><b><?= r.name ?></b><?= r.org ? ' · ' + r.org : '' ?><br><span class="sub"><?= r.when ?> · <?= r.type ?></span></span><span class="status"><?= r.status ?></span></a>
+  <? } ?>
+  <? if (!list.length) { ?><p class="sub">Nothing upcoming.</p><? } ?>
+  </div>
+
+<? } else if (!booking) { ?>
+  <h1>Request not found</h1>
+  <p class="sub"><a href="<?= adminUrl ?>?page=list">See all upcoming bookings</a></p>
+
+<? } else { var b = booking; ?>
+  <h1><?= b.name ?> · <?= b.when ?></h1>
+  <p class="sub"><?= b.org ? b.org + ' · ' : '' ?><?= b.verifiedAddress ?><?= b.unit ? ', ' + b.unit : '' ?></p>
+
+  <div style="display:flex;flex-direction:column;gap:6px">
+    <div class="flag info">Status: <b><?= b.status ?></b><?= b.holdEndLabel && b.status === 'REQUESTED' ? ' · hold ends ' + b.holdEndLabel : '' ?></div>
+    <? if (b.returning === 'yes') { ?><div class="flag ok">✓ Returning customer · confirmation call not needed</div><? } else { ?><div class="flag ok">✓ Email confirmed · first-time customer</div><? } ?>
+    <? if (b.flags) { ?><div class="flag warn">⚑ <?= b.flags ?></div><? } ?>
+    <? if (b.callFirst === 'yes') { ?><div class="flag warn">48–60 hours out: call before confirming</div><? } ?>
+    <? if (b.equipAccess && /building|landlord/i.test(b.equipAccess)) { ?><div class="flag warn">Access: <?= b.equipLoc ?> · <?= b.equipAccess ?>. Ask about entry.</div><? } ?>
+    <? if (b.approverSelf === 'no') { ?><div class="flag warn">Approver: <?= b.approverName ?> (<?= b.approverRole ?>) · on site: <?= b.approverOnSite ?></div><? } ?>
+    <? if (b.expired && b.stillOpen && b.hoursAway >= 24) { ?><div class="flag ok">This request expired, but the time is <b>still open</b>. You can confirm it anyway as a courtesy.</div><? } ?>
+    <? if (b.expired && b.hoursAway < 24) { ?><div class="flag warn">Inside 24 hours: call to arrange a priority visit instead.</div><? } ?>
+  </div>
+
+  <div class="card">
+    <dl>
+      <dt>CONTACT</dt><dd><a href="tel:<?= b.phone ?>"><?= b.phone ?></a> · <?= b.email ?> · prefers <?= b.contactPref || '—' ?></dd>
+      <? if (b.prefsList.length > 1) { ?><dt>PREFERRED</dt><dd><?= b.prefsList.join(' / ') ?></dd><? } ?>
+      <dt>ZONE</dt><dd>About <?= b.driveMin ?> min · <?= b.fee ? '$' + b.fee + ' travel fee agreed' : 'no travel fee' ?></dd>
+      <dt>ACCESS</dt><dd><?= [b.parking, b.equipLoc, b.equipAccess].filter(String).join(' · ') || '—' ?></dd>
+      <dt>ISP</dt><dd><?= [b.isp, b.accountHolder].filter(String).join(' · ') || '—' ?></dd>
+      <dt>LOOKING AT</dt><dd><?= b.topics || '—' ?></dd>
+      <dt>NOTES</dt><dd><?= b.notes || '—' ?></dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <strong>Notes</strong>
+    <label>Note to <?= b.name.split(' ')[0] ?> (goes in the confirmation email)<input type="text" id="cnote" value="<?= b.customerNote ?>" maxlength="300"></label>
+    <label>Private note (calendar and briefing only)<input type="text" id="pnote" value="<?= b.privateNote ?>" maxlength="500"></label>
+    <? if (Number(b.fee) > 0) { ?><label style="flex-direction:row;align-items:center"><input type="checkbox" id="waive"> Waive the $<?= b.fee ?> travel fee</label><? } ?>
+  </div>
+
+  <div class="row">
+    <button class="gold" onclick="act('adminAccept')">Accept and confirm</button>
+    <button class="alt" onclick="act('adminSuggest')">Suggest other times</button>
+    <button class="alt" onclick="act('adminOfferRemote')">Offer video or phone</button>
+  </div>
+
+  <div class="card">
+    <strong>Confirmation call<?= b.callOutcome ? ' · ' + b.callOutcome : '' ?></strong>
+    <span class="sub" style="font-size:13px">Check: name, address and suite, who'll be on site, room access, what they need.</span>
+    <div class="row">
+      <a class="btn" href="tel:<?= b.phone ?>">Call <?= b.name.split(' ')[0] ?></a>
+      <button class="alt" onclick="call('spoke')">Spoke · looks good</button>
+      <button class="alt" onclick="call('noanswer')">No answer</button>
+      <button class="alt" onclick="call('off')">Something's off</button>
+    </div>
+    <label style="flex-direction:row;align-items:center;font-weight:500"><input type="checkbox" id="block"> If something's off, don't allow in-person bookings from this email/phone again</label>
+  </div>
+
+  <div id="msg" role="status" aria-live="polite"></div>
+  <p class="sub"><a href="<?= adminUrl ?>?page=list">All upcoming bookings</a></p>
+
+  <script>
+    var ID = <?!= JSON.stringify(b.id) ?>;
+    function busy(on) { document.querySelectorAll('button').forEach(function (x) { x.disabled = on; }); }
+    function done(r) { busy(false); document.getElementById('msg').textContent = r && r.msg ? r.msg : 'Done.'; }
+    function fail(e) { busy(false); document.getElementById('msg').textContent = 'Error: ' + e.message; }
+    function act(fn) {
+      busy(true);
+      var c = document.getElementById('cnote').value, p = document.getElementById('pnote').value, w = document.getElementById('waive');
+      var r = google.script.run.withSuccessHandler(done).withFailureHandler(fail);
+      if (fn === 'adminAccept') r.adminAccept(ID, c, p, w ? w.checked : false);
+      else r[fn](ID, c);
+    }
+    function call(outcome) {
+      if (outcome === 'off' && !confirm('Decline in-person and offer a video or phone visit instead?')) return;
+      busy(true);
+      google.script.run.withSuccessHandler(done).withFailureHandler(fail).adminCallOutcome(ID, outcome, document.getElementById('block').checked);
+    }
+  </script>
+<? } ?>
+</main>
+</body>
+</html>
