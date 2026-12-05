@@ -99,8 +99,8 @@ function sendConfirmed_(o, opt) {
     p_(intro) + (o.customerNote ? '<div style="padding:14px 16px;border-radius:12px;background:' + BRAND.pale + ';font-style:italic;margin:0 0 12px">"' + esc_(o.customerNote) + '"</div>' : '') +
     passCard_(o, 'CONFIRMED BY DAVID') +
     kv_([['ACCESS', esc_([o.equipLoc, o.equipAccess].filter(String).join(' · '))], ['TRAVEL FEE', feeRow], ['PAYMENT', payChips_()]]) +
-    '<p style="margin:16px 0 8px;font-size:12px;font-weight:700;letter-spacing:.14em;color:' + BRAND.goldText + '">TO GET THE MOST FROM THE VISIT</p>' +
-    '<ul style="margin:0 0 12px;padding-left:18px;font-size:14px;line-height:1.6"><li>Know where your modem and router are.</li><li>Have your internet provider\'s name handy (and the account holder, if that\'s someone else).</li><li>Plan on about ' + (num('SITE_VISIT_MIN') >= 60 ? (num('SITE_VISIT_MIN') === 60 ? 'an hour' : Math.round(num('SITE_VISIT_MIN') / 60 * 10) / 10 + ' hours') : num('SITE_VISIT_MIN') + ' minutes') + ', and have the person who usually handles your technology there or reachable by phone.</li></ul>' +
+    '<p style="margin:16px 0 8px;font-size:12px;font-weight:700;letter-spacing:.14em;color:' + BRAND.goldText + '">TO MAKE THE MOST OF A QUICK VISIT</p>' +
+    '<ul style="margin:0 0 12px;padding-left:18px;font-size:14px;line-height:1.6"><li>Know where your modem and router are.</li><li>Have your internet provider\'s name handy (and the account holder, if that\'s someone else).</li><li>Have the person who usually handles your technology there, or reachable by phone.</li></ul>' +
     btn_('Text to reschedule', textLink_()) + btn_('Switch to a free video visit', prop('BOOK_URL') + '?type=video', false) + techCard_() +
     small_('Free to cancel or reschedule up to 24 hours before. [CANCELLATION POLICY · TO CONFIRM]')), ics_(o));
 }
@@ -124,6 +124,23 @@ function sendMissedCall_(o) {
   mail_(o.email, 'Sorry we missed you, ' + String(o.name).split(' ')[0], emailShell_('Sorry we missed you.',
     p_('David called to confirm a few details before your visit on ' + esc_(dayLabel_(new Date(o.start))) + '. Reply with a good time for a 5-minute call, or call or text us whenever suits you.') +
     btn_('Reply with a good time', 'mailto:' + prop('REPLY_TO') + '?subject=' + encodeURIComponent('Good time to call · ' + o.id)) + btn_('Call or text us', textLink_(), false)));
+}
+
+function sendOnMyWay_(o) {
+  mail_(o.email, 'David is on his way', emailShell_('David is on his way, ' + first_(o.name) + '.',
+    p_('He\'s headed to ' + esc_(o.verifiedAddress) + (o.unit ? ', ' + esc_(o.unit) : '') + ' for your ' + esc_(timeLabel_(new Date(o.start))) + ' visit.') +
+    (o.parking ? p_('He has your note: <i>' + esc_(o.parking) + '</i>') : '') +
+    btn_('Text David', textLink_()) + techCard_()));
+}
+function sendWrapUp_(o, lines) {
+  var fee = Number(o.fee) || 0;
+  mail_(o.email, 'Your visit recap from GRTC', emailShell_('Thanks for having me, ' + first_(o.name) + '.',
+    p_('Here\'s a quick recap of today\'s walk-through' + (o.org ? ' at ' + esc_(o.org) : '') + '.') +
+    '<ul style="margin:0 0 14px;padding-left:18px;font-size:15px;line-height:1.7">' + lines.map(function (l) { return '<li>' + esc_(l) + '</li>'; }).join('') + '</ul>' +
+    (fee ? kv_([['TRAVEL FEE', '$' + esc_(fee) + ' · as agreed'], ['PAYMENT', payChips_()]]) : '') +
+    p_('Want help putting any of this in place? Just reply to this email and we\'ll set up next steps.') +
+    btn_('Reply to David', 'mailto:' + prop('REPLY_TO') + '?subject=' + encodeURIComponent('Next steps · ' + o.id)) + techCard_() +
+    small_('Need it in writing? A full written assessment is available as a paid service. Just ask.')));
 }
 
 function sendReminder_(o, hours) {

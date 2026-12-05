@@ -99,6 +99,20 @@
     <label style="flex-direction:row;align-items:center;font-weight:500"><input type="checkbox" id="block"> If something's off, don't allow in-person bookings from this email/phone again</label>
   </div>
 
+  <? if (b.type === 'site' && ['CONFIRMED', 'VERIFIED', 'COMPLETED'].indexOf(b.status) > -1) { ?>
+  <div class="card">
+    <strong>Visit day</strong>
+    <span class="sub" style="font-size:13px"><?= b.onMyWayAt ? 'On my way sent ✓ · ' : '' ?><?= b.arrivedAt ? 'Arrived ✓ · ' : '' ?><?= b.doneAt ? 'Done ✓' : '' ?></span>
+    <div class="row">
+      <button class="alt" onclick="visit('adminOnMyWay')">On my way</button>
+      <button class="alt" onclick="visit('adminArrived')">Arrived</button>
+    </div>
+    <label>Recap for the customer (one point per line: what you saw, what you recommend, next step)
+      <textarea id="wrap" rows="5" maxlength="1500" style="font:inherit;padding:10px 12px;border:1px solid #d6d8d2;border-radius:12px"><?= b.wrapUp ?></textarea></label>
+    <div class="row"><button class="gold" onclick="finish(true)">Done · send recap</button><button class="alt" onclick="finish(false)">Done · no email</button></div>
+  </div>
+  <? } ?>
+
   <div id="msg" role="status" aria-live="polite"></div>
   <p class="sub"><a href="<?= adminUrl ?>?page=list">All upcoming bookings</a></p>
 
@@ -114,6 +128,8 @@
       if (fn === 'adminAccept') r.adminAccept(ID, c, p, w ? w.checked : false);
       else r[fn](ID, c);
     }
+    function visit(fn) { busy(true); google.script.run.withSuccessHandler(done).withFailureHandler(fail)[fn](ID); }
+    function finish(send) { busy(true); google.script.run.withSuccessHandler(done).withFailureHandler(fail).adminDone(ID, document.getElementById('wrap').value, send); }
     function call(outcome) {
       if (outcome === 'off' && !confirm('Decline in-person and offer a video or phone visit instead?')) return;
       busy(true);

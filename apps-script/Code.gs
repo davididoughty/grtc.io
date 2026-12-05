@@ -23,7 +23,7 @@ var DEFAULTS = {
   FREE_MAX_MIN: '30', ZONE2_MAX_MIN: '45', ZONE3_MAX_MIN: '60',
   FEE_ZONE2: '50', FEE_ZONE3: '75',
   SITE_WINDOWS: '10:00,11:30,13:00',
-  SITE_VISIT_MIN: '60', TRAVEL_PAD_MIN: '10', TRAVEL_DEFAULT_MIN: '30',
+  SITE_VISIT_MIN: '30', SITE_WRAP_MIN: '15', TRAVEL_PAD_MIN: '10', TRAVEL_DEFAULT_MIN: '30',
   SITE_MAX_PER_DAY: '3',
   SITE_NOTICE_HOURS: '48', CALL_FIRST_HOURS: '60',
   REMOTE_NOTICE_HOURS: '4',
@@ -107,9 +107,15 @@ var COLS = ['id', 'token', 'createdAt', 'updatedAt', 'status', 'type', 'start', 
   'approverContact', 'approverOnSite', 'returning', 'address', 'unit', 'locationName', 'verifiedAddress',
   'driveMin', 'zone', 'fee', 'feeAgreedAt', 'parking', 'equipLoc', 'equipAccess', 'isp', 'accountHolder',
   'notes', 'topics', 'newOwner', 'callFirst', 'flags', 'holdEnd', 'eventId', 'callEventId', 'customerNote',
-  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source'];
+  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp'];
 
-function sheet_() { return SpreadsheetApp.openById(prop('SHEET_ID')).getSheetByName('Bookings'); }
+var SHEET_CACHE_ = null;
+function sheet_() {
+  if (SHEET_CACHE_) return SHEET_CACHE_;
+  var sh = SpreadsheetApp.openById(prop('SHEET_ID')).getSheetByName('Bookings');
+  if (sh.getLastColumn() < COLS.length) sh.getRange(1, 1, 1, COLS.length).setValues([COLS]).setFontWeight('bold'); // new columns over time
+  return (SHEET_CACHE_ = sh);
+}
 function rows_() {
   var v = sheet_().getDataRange().getValues(), out = [];
   for (var i = 1; i < v.length; i++) {
@@ -179,7 +185,7 @@ function busyList_(from, to) {
     if (ev.isAllDayEvent()) return /BLACKOUT|GRTC OFF|HOLIDAY/i.test(ev.getTitle());
     return ev.getTransparency ? String(ev.getTransparency()) !== 'TRANSPARENT' : true;
   }).map(function (ev) {
-    return { s: ev.isAllDayEvent() ? dayStart_(ev.getAllDayStartDate()) : ev.getStartTime(), e: ev.isAllDayEvent() ? ev.getAllDayEndDate() : ev.getEndTime(), title: ev.getTitle(), travel: /^🚗/.test(ev.getTitle()) };
+    return { s: ev.isAllDayEvent() ? dayStart_(ev.getAllDayStartDate()) : ev.getStartTime(), e: ev.isAllDayEvent() ? ev.getAllDayEndDate() : ev.getEndTime(), title: ev.getTitle(), travel: /^(🚗|📝)/.test(ev.getTitle()), driveBack: /^🚗 Drive back/.test(ev.getTitle()) };
   });
 }
 function clash_(busy, s, e, padMin) {
@@ -200,6 +206,8 @@ function computeSlots_(type, driveMin) {
   // ignored here (he drives site-to-site instead), but every other calendar event counts.
   var siteBusy = busy.filter(function (b) { return !b.travel; });
   var travel = (Number(driveMin) > 0 ? Number(driveMin) : num('TRAVEL_DEFAULT_MIN')) + num('TRAVEL_PAD_MIN');
+  // Phone calls can be taken on the drive back, once the post-visit wrap-up is done. Video can't.
+  var callBusy = busy.filter(function (b) { return !b.driveBack; });
   var site = type === 'site', call = type === 'call';
   var windows = prop('SITE_WINDOWS').split(',').map(function (s) { var p = s.trim().split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); });
   for (var i = 0; i <= horizon; i++) {
@@ -211,7 +219,7 @@ function computeSlots_(type, driveMin) {
         var s = at_(day, m), e = siteEnd_(s);
         var lead = (s - now) / 3600000;
         if (lead < num('SITE_NOTICE_HOURS')) return;
-        if (clash_(siteBusy, new Date(s.getTime() - travel * 60000), new Date(e.getTime() + travel * 60000), 0)) return;
+        if (clash_(siteBusy, new Date(s.getTime() - travel * 60000), new Date(e.getTime() + (num('SITE_WRAP_MIN') + travel) * 60000), 0)) return;
         slots.push({ start: s.toISOString(), label: windowLabel_(s), callFirst: lead < num('CALL_FIRST_HOURS') });
       });
       if (!slots.length && !note) {
@@ -220,10 +228,10 @@ function computeSlots_(type, driveMin) {
       }
     } else {
       var len = call ? 15 : 30, h = HOURS[wd];
-      for (var m = h[0]; m + len <= h[1]; m += 30) {
+      for (var m = h[0]; m + len <= h[1]; m += (call ? 15 : 30)) {
         var s2 = at_(day, m), e2 = new Date(s2.getTime() + len * 60000);
         if ((s2 - now) / 3600000 < num('REMOTE_NOTICE_HOURS')) continue;
-        if (clash_(busy, s2, e2, 15)) continue;
+        if (clash_(call ? callBusy : busy, s2, e2, call ? 0 : 15)) continue;
         slots.push({ start: s2.toISOString(), label: timeLabel_(s2) });
       }
       if (!slots.length) note = 'full';
@@ -637,7 +645,7 @@ function removeTravel_(o) {
   var from = new Date(Date.now() - 2 * 86400000), to = new Date(Date.now() + (num('HORIZON_DAYS') + 30) * 86400000);
   try {
     cal_().getEvents(from, to, { search: o.id }).forEach(function (ev) {
-      if (/^🚗/.test(ev.getTitle()) && ev.getTitle().indexOf(o.id) > -1) ev.deleteEvent();
+      if (/^(🚗|📝)/.test(ev.getTitle()) && ev.getTitle().indexOf(o.id) > -1) ev.deleteEvent();
     });
   } catch (e) { console.warn('removeTravel_', e); }
 }
@@ -648,7 +656,8 @@ function syncTravel_(o) {
   try {
     var start = new Date(o.start), end = o.end ? new Date(o.end) : siteEnd_(start);
     var drive = travelMinutes_(o), pad = num('TRAVEL_PAD_MIN');
-    var leave = new Date(start.getTime() - (drive + pad) * 60000), back = new Date(end.getTime() + drive * 60000);
+    var wrap = num('SITE_WRAP_MIN'), wrapEnd = new Date(end.getTime() + wrap * 60000);
+    var leave = new Date(start.getTime() - (drive + pad) * 60000), back = new Date(wrapEnd.getTime() + drive * 60000);
     var town = (String(o.verifiedAddress).split(',')[1] || '').trim();
     var tentative = o.status === 'CONFIRMED' || o.status === 'VERIFIED' ? '' : ' (hold)';
     var info = 'Auto travel block for ' + o.name + ' · ' + o.id + '\nAppointment ' + timeLabel_(start) + ' at ' + o.verifiedAddress + (o.unit ? ', ' + o.unit : '') +
@@ -656,14 +665,46 @@ function syncTravel_(o) {
       (o.parking ? '\nGETTING IN  ' + o.parking : '') + (o.privateNote ? '\nPRIVATE     ' + o.privateNote : '') +
       '\n\nPrivate to you. The customer never sees travel time.';
     var go = cal_().createEvent('🚗 Leave by ' + timeLabel_(leave) + ' · drive to ' + town + tentative + ' · ' + o.id, leave, start, { description: info, location: o.verifiedAddress });
-    var ret = cal_().createEvent('🚗 Drive back from ' + town + tentative + ' · ' + o.id, end, back, { description: info });
-    [go, ret].forEach(function (ev) {
+    var wr = wrap > 0 ? cal_().createEvent('📝 Wrap-up · notes + recap email' + tentative + ' · ' + o.id, end, wrapEnd, { description: 'Buffer after the ' + num('SITE_VISIT_MIN') + '-minute visit: finish up, then tap Done to send the recap.\n\n' + info }) : null;
+    var ret = cal_().createEvent('🚗 Drive back from ' + town + tentative + ' · ' + o.id, wrapEnd, back, { description: 'Phone calls can still be booked during this drive. Video can\'t.\n\n' + info });
+    [go, wr, ret].filter(Boolean).forEach(function (ev) {
       try { ev.setVisibility(CalendarApp.Visibility.PRIVATE); } catch (e) { }
       try { ev.setColor(CalendarApp.EventColor.GRAY); } catch (e) { }
       try { ev.removeAllReminders(); } catch (e) { }
     });
     try { go.addPopupReminder(15); } catch (e) { }
   } catch (e) { console.warn('syncTravel_', e); }
+}
+
+// ---------------------------------------------------------------- visit day (David's three taps)
+function visitGuard_(id) {
+  guard_();
+  var o = find_(id); if (!o) throw new Error('Not found');
+  if (o.type !== 'site') throw new Error('Visit-day steps are for in-person visits.');
+  if (['CONFIRMED', 'VERIFIED', 'COMPLETED'].indexOf(o.status) < 0) throw new Error('This visit is ' + o.status + '.');
+  return o;
+}
+function adminOnMyWay(id) {
+  var o = visitGuard_(id);
+  if (o.onMyWayAt) return { ok: true, msg: 'Already sent at ' + fmt(new Date(o.onMyWayAt), 'h:mm a') + '.' };
+  save_(o, { onMyWayAt: new Date() });
+  sendOnMyWay_(o);
+  return { ok: true, msg: 'On my way sent to ' + o.name + '.' };
+}
+function adminArrived(id) {
+  var o = visitGuard_(id);
+  save_(o, { arrivedAt: o.arrivedAt || new Date() });
+  return { ok: true, msg: 'Arrival logged at ' + fmt(new Date(o.arrivedAt), 'h:mm a') + '.' };
+}
+function adminDone(id, wrapUp, sendRecap) {
+  var o = visitGuard_(id);
+  if (o.doneAt) return { ok: true, msg: 'Already completed at ' + fmt(new Date(o.doneAt), 'h:mm a') + '.' };
+  var lines = String(wrapUp || '').split(/\n+/).map(function (l) { return l.replace(/^[\s•\-*]+/, '').trim(); }).filter(String).slice(0, 8);
+  save_(o, { doneAt: new Date(), arrivedAt: o.arrivedAt || '', wrapUp: clip_(lines.join('\n'), 1500), status: 'COMPLETED' });
+  var ev = o.eventId ? cal_().getEventById(o.eventId) : null;
+  if (ev) { try { ev.setDescription(ev.getDescription().replace(/STATUS .*$/m, 'STATUS      Completed ' + fmt(new Date(), 'MMM d h:mm a'))); } catch (e) { } }
+  if (sendRecap !== false && lines.length) sendWrapUp_(o, lines);
+  return { ok: true, msg: 'Visit completed' + (sendRecap !== false && lines.length ? ' and recap sent to ' + o.name : '') + '.' };
 }
 
 function removeEvent_(eventId) {
@@ -745,6 +786,8 @@ function morningSummary() {
   var unconfirmedEmails = all.filter(function (r) { return r.status === 'EXPIRED_UNCONFIRMED' && now - new Date(r.updatedAt) < 86400000; }).length;
   var li = function (arr, f) { return arr.length ? '<ul>' + arr.map(f).join('') + '</ul>' : '<p style="color:#62706b">None.</p>'; };
   var body = '<h3>Today</h3>' + li(todayAll, function (ev) { return '<li><b>' + esc_(fmt(ev.getStartTime(), 'h:mm a')) + '</b> · ' + esc_(ev.getTitle()) + '</li>'; }) +
+    (function () { var v = all.filter(function (r) { return r.type === 'site' && ['CONFIRMED', 'VERIFIED'].indexOf(r.status) > -1 && r.start && dayStart_(new Date(r.start)).getTime() === dayStart_(now).getTime(); });
+      return v.length ? '<h3>Visit-day buttons</h3>' + li(v, function (r) { return '<li><a href="' + adminLink_(r.id) + '">' + esc_(fmt(new Date(r.start), 'h:mm a')) + ' · ' + esc_(r.name) + '</a> · On my way / Arrived / Done</li>'; }) : ''; })() +
     '<h3>Waiting on you</h3>' + li(waiting, function (r) { return '<li><a href="' + adminLink_(r.id) + '">' + esc_(r.name) + '</a> · ' + esc_(dayLabel_(new Date(r.start))) + (r.flags ? ' · ⚑ ' + esc_(r.flags) : '') + '</li>'; }) +
     '<h3>Confirmed but not yet verified by call</h3>' + li(unverified, function (r) { return '<li><a href="' + adminLink_(r.id) + '">' + esc_(r.name) + '</a> · ' + esc_(dayLabel_(new Date(r.start))) + ' · ' + esc_(r.phone) + '</li>'; }) +
     (unconfirmedEmails ? '<p style="color:#62706b">' + unconfirmedEmails + ' request(s) expired because the email was never confirmed.</p>' : '') +
