@@ -7,7 +7,7 @@ window.GRTC_CONFIG = {
   bookingApi: "https://script.google.com/macros/s/AKfycbxSzRyI8cQz4KDY55iloUocNI6y3FAb7SNjRnM_DCdPyl0xR4e3UFzbpdiQeCVoko7f/exec",
 
   // The current Google Calendar booking page, kept as a fallback.
-  fallbackBookingUrl: "https://calendar.google.com/calendar/u/0/appointments/schedules/AcZssZ3B_KLklqq5a07gk1Svlya90QAtrPVc7Q6qnSh8lXTo0xe5CRDf-NuINUbASAORpHCULCGdgzyQ",
+  fallbackBookingUrl: "https://goldenratiotechnicalcollective.com/contact.html",
 
   // Optional Cloudflare Turnstile SITE key (public). The secret goes only in Apps Script.
   turnstileSiteKey: "",
