@@ -4,7 +4,7 @@ window.GRTC_CONFIG = {
 
   // Booking 2.0 — paste the PUBLIC Apps Script web app URL here (ends in /exec).
   // While this is empty, /book/ shows the fallback (current Google booking page + call/text).
-  bookingApi: "",
+  bookingApi: "https://script.google.com/macros/s/AKfycbxSzRyI8cQz4KDY55iloUocNI6y3FAb7SNjRnM_DCdPyl0xR4e3UFzbpdiQeCVoko7f/exec",
 
   // The current Google Calendar booking page, kept as a fallback.
   fallbackBookingUrl: "https://calendar.google.com/calendar/u/0/appointments/schedules/AcZssZ3B_KLklqq5a07gk1Svlya90QAtrPVc7Q6qnSh8lXTo0xe5CRDf-NuINUbASAORpHCULCGdgzyQ",
