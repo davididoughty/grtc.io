@@ -23,6 +23,7 @@ var DEFAULTS = {
   FREE_MAX_MIN: '30', ZONE2_MAX_MIN: '45', ZONE3_MAX_MIN: '60',
   FEE_ZONE2: '50', FEE_ZONE3: '75',
   SITE_WINDOWS: '10:00,11:30,13:00',
+  SITE_VISIT_MIN: '60', TRAVEL_PAD_MIN: '10', TRAVEL_DEFAULT_MIN: '30',
   SITE_MAX_PER_DAY: '3',
   SITE_NOTICE_HOURS: '48', CALL_FIRST_HOURS: '60',
   REMOTE_NOTICE_HOURS: '4',
@@ -149,7 +150,8 @@ function at_(day, minutes) { var x = dayStart_(day); x.setMinutes(minutes); retu
 function mins_(d) { return d.getHours() * 60 + d.getMinutes(); }
 function timeLabel_(d) { return fmt(d, 'h:mm a'); }
 function dayLabel_(d) { return fmt(d, 'EEE, MMM d'); }
-function windowLabel_(start) { var e = new Date(start.getTime() + 30 * 60000); return fmt(start, 'h:mm') + '–' + fmt(e, 'h:mm a'); }
+function windowLabel_(start) { return timeLabel_(start); } // appointment time shown to customers (travel is internal)
+function siteEnd_(start) { return new Date(new Date(start).getTime() + num('SITE_VISIT_MIN') * 60000); }
 var GENERIC_DOMAINS = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'comcast.net', 'verizon.net', 'live.com', 'msn.com', 'me.com', 'proton.me', 'protonmail.com'];
 
 function addBusinessHours_(start, hours) {
@@ -177,7 +179,7 @@ function busyList_(from, to) {
     if (ev.isAllDayEvent()) return /BLACKOUT|GRTC OFF|HOLIDAY/i.test(ev.getTitle());
     return ev.getTransparency ? String(ev.getTransparency()) !== 'TRANSPARENT' : true;
   }).map(function (ev) {
-    return { s: ev.isAllDayEvent() ? dayStart_(ev.getAllDayStartDate()) : ev.getStartTime(), e: ev.isAllDayEvent() ? ev.getAllDayEndDate() : ev.getEndTime(), title: ev.getTitle() };
+    return { s: ev.isAllDayEvent() ? dayStart_(ev.getAllDayStartDate()) : ev.getStartTime(), e: ev.isAllDayEvent() ? ev.getAllDayEndDate() : ev.getEndTime(), title: ev.getTitle(), travel: /^🚗/.test(ev.getTitle()) };
   });
 }
 function clash_(busy, s, e, padMin) {
@@ -190,10 +192,14 @@ function siteCountOn_(busy, day) {
 }
 
 // ---------------------------------------------------------------- slots
-function computeSlots_(type) {
+function computeSlots_(type, driveMin) {
   var now = new Date(), horizon = num('HORIZON_DAYS');
   var from = dayStart_(now), to = new Date(from.getTime() + (horizon + 1) * 86400000);
   var busy = busyList_(from, to), days = [];
+  // Site visits: David's own drive there and back must be free too. Other visits' travel blocks are
+  // ignored here (he drives site-to-site instead), but every other calendar event counts.
+  var siteBusy = busy.filter(function (b) { return !b.travel; });
+  var travel = (Number(driveMin) > 0 ? Number(driveMin) : num('TRAVEL_DEFAULT_MIN')) + num('TRAVEL_PAD_MIN');
   var site = type === 'site', call = type === 'call';
   var windows = prop('SITE_WINDOWS').split(',').map(function (s) { var p = s.trim().split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); });
   for (var i = 0; i <= horizon; i++) {
@@ -202,10 +208,10 @@ function computeSlots_(type) {
       if (wd === 0 || wd === 6) { note = 'weekend'; }
       else if (siteCountOn_(busy, day) >= num('SITE_MAX_PER_DAY')) { note = 'full'; }
       else windows.forEach(function (m) {
-        var s = at_(day, m), e = new Date(s.getTime() + 60 * 60000); // 30-min arrival window + 30-min visit
+        var s = at_(day, m), e = siteEnd_(s);
         var lead = (s - now) / 3600000;
         if (lead < num('SITE_NOTICE_HOURS')) return;
-        if (clash_(busy, s, e, 30)) return;
+        if (clash_(siteBusy, new Date(s.getTime() - travel * 60000), new Date(e.getTime() + travel * 60000), 0)) return;
         slots.push({ start: s.toISOString(), label: windowLabel_(s), callFirst: lead < num('CALL_FIRST_HOURS') });
       });
       if (!slots.length && !note) {
@@ -228,15 +234,16 @@ function computeSlots_(type) {
 }
 function apiSlots_(p) {
   var type = ['site', 'video', 'call'].indexOf(p.type) > -1 ? p.type : 'video';
-  var cache = CacheService.getScriptCache(), key = 'slots:' + type, hit = cache.get(key);
+  var drive = type === 'site' ? Math.max(0, Math.min(120, Math.round(Number(p.minutes) || 0))) : 0;
+  var cache = CacheService.getScriptCache(), key = 'slots:' + type + ':' + drive, hit = cache.get(key);
   if (hit) return JSON.parse(hit);
-  var res = { ok: true, type: type, days: computeSlots_(type), updated: new Date().toISOString() };
+  var res = { ok: true, type: type, days: computeSlots_(type, drive), updated: new Date().toISOString() };
   cache.put(key, JSON.stringify(res), 120);
   return res;
 }
-function slotStillOpen_(type, startIso) {
-  CacheService.getScriptCache().remove('slots:' + type);
-  return computeSlots_(type).some(function (d) { return d.slots.some(function (s) { return s.start === startIso; }); });
+function slotStillOpen_(type, startIso, driveMin) {
+  CacheService.getScriptCache().remove('slots:' + type + ':' + Math.round(Number(driveMin) || 0));
+  return computeSlots_(type, driveMin).some(function (d) { return d.slots.some(function (s) { return s.start === startIso; }); });
 }
 
 // ---------------------------------------------------------------- address + zones
@@ -339,7 +346,8 @@ function apiRequest_(b) {
     if (b.newOwner) flags.push('Customer says they are a new owner/new to this location');
 
     var start = new Date(b.start);
-    if (isNaN(start) || !slotStillOpen_(type, b.start)) return { ok: false, error: 'slot_taken' };
+    var gPre = type === 'site' ? geocode_(clip_(b.address, 200)) : null;
+    if (isNaN(start) || !slotStillOpen_(type, b.start, gPre && gPre.minutes)) return { ok: false, error: 'slot_taken' };
 
     var o = {
       id: uid_(), token: token_(), type: type, start: start, name: name, email: email, phone: phone,
@@ -357,7 +365,7 @@ function apiRequest_(b) {
       if (z.zone === 4) return { ok: false, error: 'plan_together' };
       if (z.fee && !b.feeAgreed) return { ok: false, error: 'fee_not_agreed' };
       var lead = (start - now) / 3600000;
-      o.end = new Date(start.getTime() + 60 * 60000);
+      o.end = siteEnd_(start);
       o.windowLabel = windowLabel_(start);
       o.address = clip_(b.address, 200); o.unit = clip_(b.unit, 40); o.locationName = clip_(b.locationName, 80);
       o.verifiedAddress = g.formatted; o.driveMin = g.minutes; o.zone = z.zone; o.fee = z.fee;
@@ -373,12 +381,12 @@ function apiRequest_(b) {
         o.status = 'REQUESTED';
         o.holdEnd = holdEndFor_(now, start);
         ev.setTitle('[HOLD] Tech Check · ' + name + ' · ' + (g.town || ''));
-        insert_(o);
+        insert_(o); syncTravel_(o);
         sendRequestReceived_(o); sendApprovalRequest_(o); syncContact_(o);
         return { ok: true, result: 'requested', id: o.id, email: email };
       }
       o.status = 'PENDING_EMAIL';
-      insert_(o);
+      insert_(o); syncTravel_(o);
       sendConfirmEmail_(o);
       return { ok: true, result: 'checkInbox', email: email };
     }
@@ -426,7 +434,7 @@ function bookingDescription_(o) {
   var L = [];
   L.push('PASS        ' + o.id);
   if (o.type === 'site') {
-    L.push('ARRIVAL     ' + dayLabel_(new Date(o.start)) + ' · ' + o.windowLabel);
+    L.push('APPOINTMENT ' + dayLabel_(new Date(o.start)) + ' · ' + o.windowLabel);
     L.push('ADDRESS     ✓ ' + o.verifiedAddress + (o.unit ? ' · ' + o.unit : ''));
     L.push('ZONE / FEE  ' + (o.fee ? '$' + o.fee + ' travel fee agreed ' + fmt(new Date(o.feeAgreedAt), 'MMM d h:mm a') : 'Home area · no travel fee'));
     if (o.parking) L.push('GETTING IN  ' + o.parking);
@@ -453,7 +461,8 @@ function confirmEmail_(p) {
     var ev = o.eventId ? cal_().getEventById(o.eventId) : null;
     if (expired) {
       if (ev) { try { ev.deleteEvent(); } catch (e) { } }
-      if (!slotStillOpen_('site', new Date(o.start).toISOString())) {
+      removeTravel_(o);
+      if (!slotStillOpen_('site', new Date(o.start).toISOString(), o.driveMin)) {
         save_(o, { status: 'EXPIRED_UNCONFIRMED' });
         return page_('That time has filled', 'Sorry, ' + esc_(o.name) + '. The time you picked was taken while we waited. <a href="' + esc_(prop('BOOK_URL')) + '">Pick another time</a>.');
       }
@@ -461,6 +470,7 @@ function confirmEmail_(p) {
     }
     if (ev) { ev.setTitle('[HOLD] Tech Check · ' + o.name + ' · ' + (o.verifiedAddress.split(',')[1] || '').trim()); ev.setDescription(bookingDescription_(o) + '\n\nSTATUS      Requested · awaiting your approval'); }
     save_(o, { status: 'REQUESTED', eventId: ev ? ev.getId() : '', holdEnd: holdEndFor_(now, start) });
+    syncTravel_(o);
   } finally { lock.releaseLock(); }
   sendRequestReceived_(o); sendApprovalRequest_(o); syncContact_(o);
   return page_('Request confirmed', 'Thanks, ' + esc_(o.name) + '. Your request is with David. He confirms in-person visits personally, usually within a few business hours, then gives you a quick call to go over the details.');
@@ -473,10 +483,11 @@ function pickSlot_(p) {
   if (['OPTIONS_SENT', 'EXPIRED'].indexOf(o.status) < 0) return page_('Already handled', 'This request has already been updated. Check your email for the latest.');
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
-    if (!slotStillOpen_('site', p.start)) return page_('That time just filled', 'Sorry about that. <a href="' + esc_(prop('BOOK_URL')) + '">See open times</a> or call/text us.');
-    var start = new Date(p.start), end = new Date(start.getTime() + 60 * 60000);
+    if (!slotStillOpen_('site', p.start, o.driveMin)) return page_('That time just filled', 'Sorry about that. <a href="' + esc_(prop('BOOK_URL')) + '">See open times</a> or call/text us.');
+    var start = new Date(p.start), end = siteEnd_(start);
     var ev = cal_().createEvent('[HOLD] Tech Check · ' + o.name, start, end, { location: o.verifiedAddress, description: bookingDescription_(o) });
     save_(o, { start: start, end: end, windowLabel: windowLabel_(start), eventId: ev.getId(), status: 'REQUESTED', holdEnd: holdEndFor_(new Date(), start) });
+    syncTravel_(o);
   } finally { lock.releaseLock(); }
   sendApprovalRequest_(o);
   return page_('Got it', 'Thanks, ' + esc_(o.name) + '. ' + dayLabel_(new Date(o.start)) + ', ' + o.windowLabel + ' is held for you. David will confirm shortly.');
@@ -503,7 +514,7 @@ function publicView_(o) {
   v.holdEndLabel = o.holdEnd ? fmt(new Date(o.holdEnd), 'EEE h:mm a') : '';
   v.expired = o.status === 'EXPIRED';
   v.hoursAway = o.start ? Math.round((new Date(o.start) - new Date()) / 3600000) : null;
-  v.stillOpen = (o.status === 'EXPIRED' && o.type === 'site') ? slotStillOpen_('site', new Date(o.start).toISOString()) : null;
+  v.stillOpen = (o.status === 'EXPIRED' && o.type === 'site') ? slotStillOpen_('site', new Date(o.start).toISOString(), o.driveMin) : null;
   v.prefsList = o.prefs ? JSON.parse(o.prefs).map(function (s) { return dayLabel_(new Date(s)) + ' · ' + windowLabel_(new Date(s)); }) : [];
   return v;
 }
@@ -525,7 +536,7 @@ function adminAccept(id, customerNote, privateNote, waiveFee) {
     var start = new Date(o.start), now = new Date(), courtesy = false;
     if (o.status === 'EXPIRED') {
       if ((start - now) / 3600000 < 24) return { ok: false, msg: 'Inside 24 hours: call the customer to arrange a priority visit instead.' };
-      if (!slotStillOpen_('site', start.toISOString())) return { ok: false, msg: 'That time has been taken since. Use Suggest times.' };
+      if (!slotStillOpen_('site', start.toISOString(), o.driveMin)) return { ok: false, msg: 'That time has been taken since. Use Suggest times.' };
       courtesy = true;
     } else if (o.status !== 'REQUESTED') return { ok: false, msg: 'This request is ' + o.status + '.' };
     var ev = o.eventId ? cal_().getEventById(o.eventId) : null;
@@ -538,8 +549,9 @@ function adminAccept(id, customerNote, privateNote, waiveFee) {
     var gate = on('FEATURE_CALL_GATE') && o.returning !== 'yes';
     changes.status = gate ? 'CONFIRMED' : 'VERIFIED';
     save_(o, changes);
-    ev.setDescription(bookingDescription_(o) + (o.privateNote ? '\nPRIVATE     ' + o.privateNote : '') + '\nSTATUS      ' + (gate ? 'Confirmed · NOT VERIFIED (confirmation call pending)' : 'Confirmed · verified'));
+    ev.setDescription(bookingDescription_(o) + '\nSTATUS      ' + (gate ? 'Confirmed · NOT VERIFIED (confirmation call pending)' : 'Confirmed · verified'));
     addAttendee_(ev, o.email);
+    syncTravel_(o);
     if (gate) scheduleConfirmationCall_(o);
     sendConfirmed_(o, { courtesy: courtesy, waived: !!waiveFee && originalFee > 0 });
   } finally { lock.releaseLock(); }
@@ -549,9 +561,9 @@ function adminAccept(id, customerNote, privateNote, waiveFee) {
 function adminSuggest(id, note) {
   guard_();
   var o = find_(id); if (!o) throw new Error('Not found');
-  removeEvent_(o.eventId);
+  removeEvent_(o.eventId); removeTravel_(o);
   var options = [];
-  computeSlots_('site').forEach(function (d) { d.slots.forEach(function (s) { if (options.length < 3 && s.start !== new Date(o.start).toISOString()) options.push(s.start); }); });
+  computeSlots_('site', o.driveMin).forEach(function (d) { d.slots.forEach(function (s) { if (options.length < 3 && s.start !== new Date(o.start).toISOString()) options.push(s.start); }); });
   save_(o, { status: 'OPTIONS_SENT', eventId: '' });
   sendOptions_(o, options, clip_(note, 300), false);
   return { ok: true, msg: 'Other times sent to ' + o.name + '.' };
@@ -560,7 +572,7 @@ function adminSuggest(id, note) {
 function adminOfferRemote(id, note) {
   guard_();
   var o = find_(id); if (!o) throw new Error('Not found');
-  removeEvent_(o.eventId); removeEvent_(o.callEventId);
+  removeEvent_(o.eventId); removeEvent_(o.callEventId); removeTravel_(o);
   save_(o, { status: 'DECLINED', eventId: '', callEventId: '' });
   sendOfferRemote_(o, clip_(note, 300));
   return { ok: true, msg: 'Video/phone offer sent to ' + o.name + '.' };
@@ -601,6 +613,57 @@ function addAttendee_(ev, email) {
     }
   } catch (e) { console.warn('advanced patch failed, using addGuest', e); }
   try { ev.addGuest(email); } catch (e2) { }
+}
+
+// ---------------------------------------------------------------- travel blocks (David only)
+// Two private, busy events around each in-person visit: the drive there (Google Maps estimate for that
+// arrival time, plus a parking/walk-in buffer) and the drive back. No guests, so customers never see them,
+// and because they are busy they stop video/phone bookings landing while David is on the road.
+function travelMinutes_(o) {
+  var mins = Number(o.driveMin) || num('TRAVEL_DEFAULT_MIN');
+  try {
+    var arrive = new Date(o.start);
+    if (arrive > new Date()) {
+      var d = Maps.newDirectionFinder().setOrigin(prop('BASE_ADDRESS')).setDestination(o.verifiedAddress)
+        .setMode(Maps.DirectionFinder.Mode.DRIVING).setArrive(arrive).getDirections();
+      var leg = d.routes && d.routes.length ? d.routes[0].legs[0] : null;
+      if (leg) mins = Math.round(((leg.duration_in_traffic || leg.duration).value) / 60);
+    }
+  } catch (e) { console.warn('travel estimate failed, using saved drive time', e); }
+  return mins;
+}
+function removeTravel_(o) {
+  if (!o || !o.id) return;
+  var from = new Date(Date.now() - 2 * 86400000), to = new Date(Date.now() + (num('HORIZON_DAYS') + 30) * 86400000);
+  try {
+    cal_().getEvents(from, to, { search: o.id }).forEach(function (ev) {
+      if (/^🚗/.test(ev.getTitle()) && ev.getTitle().indexOf(o.id) > -1) ev.deleteEvent();
+    });
+  } catch (e) { console.warn('removeTravel_', e); }
+}
+function syncTravel_(o) {
+  if (!o || o.type !== 'site' || !o.start) return;
+  removeTravel_(o);
+  if (['PENDING_EMAIL', 'REQUESTED', 'CONFIRMED', 'VERIFIED'].indexOf(o.status) < 0) return;
+  try {
+    var start = new Date(o.start), end = o.end ? new Date(o.end) : siteEnd_(start);
+    var drive = travelMinutes_(o), pad = num('TRAVEL_PAD_MIN');
+    var leave = new Date(start.getTime() - (drive + pad) * 60000), back = new Date(end.getTime() + drive * 60000);
+    var town = (String(o.verifiedAddress).split(',')[1] || '').trim();
+    var tentative = o.status === 'CONFIRMED' || o.status === 'VERIFIED' ? '' : ' (hold)';
+    var info = 'Auto travel block for ' + o.name + ' · ' + o.id + '\nAppointment ' + timeLabel_(start) + ' at ' + o.verifiedAddress + (o.unit ? ', ' + o.unit : '') +
+      '\nDrive estimate ' + drive + ' min (Google Maps, for this arrival time) + ' + pad + ' min parking/walk-in.\nLEAVE BY    ' + timeLabel_(leave) +
+      (o.parking ? '\nGETTING IN  ' + o.parking : '') + (o.privateNote ? '\nPRIVATE     ' + o.privateNote : '') +
+      '\n\nPrivate to you. The customer never sees travel time.';
+    var go = cal_().createEvent('🚗 Leave by ' + timeLabel_(leave) + ' · drive to ' + town + tentative + ' · ' + o.id, leave, start, { description: info, location: o.verifiedAddress });
+    var ret = cal_().createEvent('🚗 Drive back from ' + town + tentative + ' · ' + o.id, end, back, { description: info });
+    [go, ret].forEach(function (ev) {
+      try { ev.setVisibility(CalendarApp.Visibility.PRIVATE); } catch (e) { }
+      try { ev.setColor(CalendarApp.EventColor.GRAY); } catch (e) { }
+      try { ev.removeAllReminders(); } catch (e) { }
+    });
+    try { go.addPopupReminder(15); } catch (e) { }
+  } catch (e) { console.warn('syncTravel_', e); }
 }
 
 function removeEvent_(eventId) {
@@ -651,11 +714,11 @@ function tick() {
     rows_().forEach(function (o) {
       var start = o.start ? new Date(o.start) : null;
       if (o.status === 'PENDING_EMAIL' && now - new Date(o.createdAt) > num('EMAIL_CONFIRM_MINUTES') * 60000) {
-        removeEvent_(o.eventId); save_(o, { status: 'EXPIRED_UNCONFIRMED', eventId: '' });
+        removeEvent_(o.eventId); removeTravel_(o); save_(o, { status: 'EXPIRED_UNCONFIRMED', eventId: '' });
       } else if (o.status === 'REQUESTED' && o.holdEnd && now > new Date(o.holdEnd)) {
-        removeEvent_(o.eventId);
+        removeEvent_(o.eventId); removeTravel_(o);
         var options = [];
-        computeSlots_('site').forEach(function (d) { d.slots.forEach(function (s) { if (options.length < 3) options.push(s.start); }); });
+        computeSlots_('site', o.driveMin).forEach(function (d) { d.slots.forEach(function (s) { if (options.length < 3) options.push(s.start); }); });
         save_(o, { status: 'EXPIRED', eventId: '' });
         sendOptions_(o, options, '', true);
         mail_(owner(), 'Hold expired · ' + o.name, emailShell_('A request expired', '<p>' + esc_(o.name) + '\'s request for ' + esc_(dayLabel_(start)) + ' wasn\'t answered in time. They\'ve been sent other options. You can still courtesy-confirm it from the <a href="' + adminLink_(o.id) + '">approval page</a> if the time is free.</p>', false));
@@ -674,13 +737,14 @@ function tick() {
 function morningSummary() {
   if (!on('FEATURE_SUMMARY')) return;
   var now = new Date(), end = new Date(dayStart_(now).getTime() + 86400000);
-  var today = cal_().getEvents(dayStart_(now), end).filter(function (ev) { return /Tech Check|Confirmation call/.test(ev.getTitle()); });
+  var todayAll = cal_().getEvents(dayStart_(now), end).filter(function (ev) { return /Tech Check|Confirmation call|^🚗/.test(ev.getTitle()); });
+  var today = todayAll.filter(function (ev) { return !/^🚗/.test(ev.getTitle()); });
   var all = rows_();
   var waiting = all.filter(function (r) { return r.status === 'REQUESTED'; });
   var unverified = all.filter(function (r) { return r.status === 'CONFIRMED' && new Date(r.start) > now; });
   var unconfirmedEmails = all.filter(function (r) { return r.status === 'EXPIRED_UNCONFIRMED' && now - new Date(r.updatedAt) < 86400000; }).length;
   var li = function (arr, f) { return arr.length ? '<ul>' + arr.map(f).join('') + '</ul>' : '<p style="color:#62706b">None.</p>'; };
-  var body = '<h3>Today</h3>' + li(today, function (ev) { return '<li><b>' + esc_(fmt(ev.getStartTime(), 'h:mm a')) + '</b> · ' + esc_(ev.getTitle()) + '</li>'; }) +
+  var body = '<h3>Today</h3>' + li(todayAll, function (ev) { return '<li><b>' + esc_(fmt(ev.getStartTime(), 'h:mm a')) + '</b> · ' + esc_(ev.getTitle()) + '</li>'; }) +
     '<h3>Waiting on you</h3>' + li(waiting, function (r) { return '<li><a href="' + adminLink_(r.id) + '">' + esc_(r.name) + '</a> · ' + esc_(dayLabel_(new Date(r.start))) + (r.flags ? ' · ⚑ ' + esc_(r.flags) : '') + '</li>'; }) +
     '<h3>Confirmed but not yet verified by call</h3>' + li(unverified, function (r) { return '<li><a href="' + adminLink_(r.id) + '">' + esc_(r.name) + '</a> · ' + esc_(dayLabel_(new Date(r.start))) + ' · ' + esc_(r.phone) + '</li>'; }) +
     (unconfirmedEmails ? '<p style="color:#62706b">' + unconfirmedEmails + ' request(s) expired because the email was never confirmed.</p>' : '') +

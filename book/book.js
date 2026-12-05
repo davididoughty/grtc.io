@@ -80,7 +80,7 @@
     for (var i = 0; i < S.days.length; i++) for (var j = 0; j < S.days[i].slots.length; j++) if (S.days[i].slots[j].start === S.start) return { day: S.days[i], slot: S.days[i].slots[j] };
     return null;
   }
-  function whenText() { var x = selectedSlot(); return x ? x.day.label + ' · ' + (isSite() ? 'arrive ' + x.slot.label : x.slot.label) : 'Choose a time'; }
+  function whenText() { var x = selectedSlot(); return x ? x.day.label + ' · ' + x.slot.label : 'Choose a time'; }
 
   // ------------------------------------------------------------ steps
   function viewType() {
@@ -125,7 +125,7 @@
   }
 
   function viewTime() {
-    var h = '<div class="bk-card"><h2>' + (isSite() ? (S.zone && S.zone.fee ? 'Your preferred arrival windows' : 'Choose an arrival window') : 'Pick a time') + '</h2>' +
+    var h = '<div class="bk-card"><h2>' + (isSite() ? (S.zone && S.zone.fee ? 'Your preferred times' : 'Choose a time') : 'Pick a time') + '</h2>' +
       '<p>' + (isSite() ? (S.zone && S.zone.fee ? 'Pick up to two. David will call to lock in the best one for his route.' : 'In-person visits run weekday late mornings, so David arrives unhurried. Eastern time.') : (S.type === 'call' ? '15 minutes. David calls you at the time you pick. Eastern time.' : '30 minutes on Google Meet. Your link comes with the invite. Eastern time.')) + '</p>';
     if (S.slotsErr) return h + '</div>' + fallback(S.slotsErr);
     if (!S.days) return h + '<p class="bk-loading">Checking David\'s calendar…</p></div>';
@@ -270,7 +270,7 @@
   // ------------------------------------------------------------ data
   function loadSlots() {
     S.days = null; S.slotsErr = '';
-    get({ action: 'slots', type: S.type }).then(function (r) {
+    get({ action: 'slots', type: S.type, minutes: isSite() && S.zone ? S.zone.minutes : '' }).then(function (r) {
       if (!r.ok) throw new Error(r.error);
       S.days = r.days;
       var first = r.days.findIndex(function (d) { return d.slots.length; });

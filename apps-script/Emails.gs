@@ -23,7 +23,7 @@ function kv_(rows) {
   }).join('') + '</table>';
 }
 function passCard_(o, label, color) {
-  var when = o.type === 'site' ? dayLabel_(new Date(o.start)) + ' · arrive ' + o.windowLabel : dayLabel_(new Date(o.start)) + ' · ' + timeLabel_(new Date(o.start));
+  var when = o.type === 'site' ? dayLabel_(new Date(o.start)) + ' · ' + o.windowLabel : dayLabel_(new Date(o.start)) + ' · ' + timeLabel_(new Date(o.start));
   var what = o.type === 'site' ? 'On-site walk-through · ' + esc_(o.verifiedAddress) + (o.unit ? ', ' + esc_(o.unit) : '') : (o.type === 'video' ? 'Video visit on Google Meet' : 'Phone call · David calls you');
   return '<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;background:' + BRAND.night + ';border-radius:14px;margin:12px 0"><tr><td style="padding:20px 22px;color:#fff">' +
     '<div style="font:600 11px monospace;letter-spacing:.12em;color:' + (color || '#3fbf6f') + '">● ' + esc_(label) + ' · ' + esc_(o.id) + '</div>' +
@@ -95,12 +95,12 @@ function sendConfirmed_(o, opt) {
     ? 'Good news. Although your request window had passed, your original time was still open, and David has confirmed it. We\'re glad we can still be there for you.'
     : 'David has confirmed your visit.' + (on('FEATURE_CALL_GATE') && o.returning !== 'yes' ? ' He\'ll give you a quick call to go over the details, within one business day, usually sooner.' : '');
   var feeRow = opt.waived ? 'Waived · see you then' : (o.fee ? '$' + esc_(o.fee) + ' · agreed ' + esc_(fmt(new Date(o.feeAgreedAt), 'MMM d, h:mm a')) + ' · paid at the visit' : 'None · home area');
-  mail_(o.email, 'Confirmed by David: ' + dayLabel_(new Date(o.start)) + ', arrive ' + o.windowLabel, emailShell_('You\'re on the calendar, ' + first_(o.name) + '.',
+  mail_(o.email, 'Confirmed by David: ' + dayLabel_(new Date(o.start)) + ' at ' + o.windowLabel, emailShell_('You\'re on the calendar, ' + first_(o.name) + '.',
     p_(intro) + (o.customerNote ? '<div style="padding:14px 16px;border-radius:12px;background:' + BRAND.pale + ';font-style:italic;margin:0 0 12px">"' + esc_(o.customerNote) + '"</div>' : '') +
     passCard_(o, 'CONFIRMED BY DAVID') +
     kv_([['ACCESS', esc_([o.equipLoc, o.equipAccess].filter(String).join(' · '))], ['TRAVEL FEE', feeRow], ['PAYMENT', payChips_()]]) +
-    '<p style="margin:16px 0 8px;font-size:12px;font-weight:700;letter-spacing:.14em;color:' + BRAND.goldText + '">BEFORE DAVID ARRIVES</p>' +
-    '<ul style="margin:0 0 12px;padding-left:18px;font-size:14px;line-height:1.6"><li>Know where your modem and router live.</li><li>Have your provider\'s name handy (and the account holder, if that\'s someone else).</li><li>Thirty minutes and whoever usually deals with the tech.</li></ul>' +
+    '<p style="margin:16px 0 8px;font-size:12px;font-weight:700;letter-spacing:.14em;color:' + BRAND.goldText + '">TO GET THE MOST FROM THE VISIT</p>' +
+    '<ul style="margin:0 0 12px;padding-left:18px;font-size:14px;line-height:1.6"><li>Know where your modem and router are.</li><li>Have your internet provider\'s name handy (and the account holder, if that\'s someone else).</li><li>Plan on about ' + (num('SITE_VISIT_MIN') >= 60 ? (num('SITE_VISIT_MIN') === 60 ? 'an hour' : Math.round(num('SITE_VISIT_MIN') / 60 * 10) / 10 + ' hours') : num('SITE_VISIT_MIN') + ' minutes') + ', and have the person who usually handles your technology there or reachable by phone.</li></ul>' +
     btn_('Text to reschedule', textLink_()) + btn_('Switch to a free video visit', prop('BOOK_URL') + '?type=video', false) + techCard_() +
     small_('Free to cancel or reschedule up to 24 hours before. [CANCELLATION POLICY · TO CONFIRM]')), ics_(o));
 }
@@ -128,7 +128,7 @@ function sendMissedCall_(o) {
 
 function sendReminder_(o, hours) {
   var unverified = o.status === 'CONFIRMED';
-  var title = hours === 24 ? 'See you tomorrow, ' + first_(o.name) + '.' : (o.type === 'site' ? 'See you between ' + esc_(o.windowLabel) + '.' : 'See you at ' + timeLabel_(new Date(o.start)) + '.');
+  var title = hours === 24 ? 'See you tomorrow, ' + first_(o.name) + '.' : 'See you at ' + timeLabel_(new Date(o.start)) + '.';
   var body = passCard_(o, hours === 24 ? 'TOMORROW' : 'TODAY');
   if (unverified) body += p_('<b>One quick thing:</b> we still need a short call to confirm details before your visit. Please reply or text us with a good time.');
   if (hours === 24 && o.type === 'site') body += p_('Gate code, parking or a side door? Just reply to this email.');
