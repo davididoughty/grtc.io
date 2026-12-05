@@ -36,12 +36,40 @@
 
 <? if (view === 'list') { ?>
   <h1>Upcoming bookings</h1>
+  <details class="card" style="margin-bottom:12px">
+    <summary style="cursor:pointer;font-weight:600">+ Book anything (no rules)</summary>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+      <label>Type<select id="bt"><option value="call">Phone call</option><option value="video">Video (Meet)</option><option value="site">In-person</option></select></label>
+      <label>Date and time<input type="datetime-local" id="bs"></label>
+      <label>Length (minutes)<input type="number" id="bm" placeholder="default" min="5" max="600"></label>
+      <label>Name<input type="text" id="bn" maxlength="80"></label>
+      <label>Email<input type="email" id="be" maxlength="120"></label>
+      <label>Phone<input type="text" id="bp" maxlength="30"></label>
+      <label>Address (in-person)<input type="text" id="ba" maxlength="200"></label>
+      <label>Travel fee ($)<input type="number" id="bf" min="0" placeholder="0"></label>
+      <label>Notes<input type="text" id="bo" maxlength="800"></label>
+      <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bi" checked> Send the customer an invite and confirmation email</label>
+      <button class="gold" onclick="bookAny()">Book it</button>
+    </div>
+  </details>
   <div class="list" style="display:flex;flex-direction:column;gap:8px">
   <? for (var i = 0; i < list.length; i++) { var r = list[i]; ?>
     <a href="<?= adminUrl ?>?page=approve&id=<?= r.id ?>"><span><b><?= r.name ?></b><?= r.org ? ' · ' + r.org : '' ?><br><span class="sub"><?= r.when ?> · <?= r.type ?></span></span><span class="status"><?= r.status ?></span></a>
   <? } ?>
   <? if (!list.length) { ?><p class="sub">Nothing upcoming.</p><? } ?>
   </div>
+  <p class="sub" style="margin-top:16px"><button class="alt" onclick="clearTests()">Clear test bookings (+test emails)</button></p>
+  <div id="msg" role="status" aria-live="polite"></div>
+  <script>
+    function out(t) { document.getElementById('msg').textContent = t; }
+    function bookAny() {
+      var v = function (id) { return document.getElementById(id).value; };
+      out('Booking…');
+      google.script.run.withSuccessHandler(function (r) { out(r.msg); setTimeout(function () { location.reload(); }, 1500); }).withFailureHandler(function (e) { out('Error: ' + e.message); })
+        .adminBookAnything({ type: v('bt'), start: v('bs') ? new Date(v('bs')).toISOString() : '', minutes: v('bm'), name: v('bn'), email: v('be'), phone: v('bp'), address: v('ba'), fee: v('bf'), notes: v('bo'), invite: document.getElementById('bi').checked });
+    }
+    function clearTests() { out('Clearing…'); google.script.run.withSuccessHandler(function (r) { out(r.msg); }).withFailureHandler(function (e) { out('Error: ' + e.message); }).adminClearTests(); }
+  </script>
 
 <? } else if (!booking) { ?>
   <h1>Request not found</h1>

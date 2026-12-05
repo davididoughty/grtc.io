@@ -520,7 +520,7 @@ function adminPage_(p) {
 function publicView_(o) {
   if (!o) return null;
   var v = {}; COLS.forEach(function (c) { v[c] = o[c] instanceof Date ? o[c].toISOString() : o[c]; });
-  v.when = o.start ? dayLabel_(new Date(o.start)) + ' · ' + (o.type === 'site' ? 'arrive ' + o.windowLabel : timeLabel_(new Date(o.start))) : '';
+  v.when = o.start ? dayLabel_(new Date(o.start)) + ' · ' + timeLabel_(new Date(o.start)) : '';
   v.holdEndLabel = o.holdEnd ? fmt(new Date(o.holdEnd), 'EEE h:mm a') : '';
   v.expired = o.status === 'EXPIRED';
   v.hoursAway = o.start ? Math.round((new Date(o.start) - new Date()) / 3600000) : null;
@@ -686,7 +686,8 @@ function recheckTravel_(o, which) {
 
 function removeTravel_(o) {
   if (!o || !o.id) return;
-  var from = new Date(Date.now() - 2 * 86400000), to = new Date(Date.now() + (num('HORIZON_DAYS') + 30) * 86400000);
+  var base = o.start ? new Date(o.start).getTime() : Date.now();
+  var from = new Date(Math.min(base, Date.now()) - 2 * 86400000), to = new Date(Math.max(base, Date.now()) + (num('HORIZON_DAYS') + 30) * 86400000);
   try {
     cal_().getEvents(from, to, { search: o.id }).forEach(function (ev) {
       if (/^(🚗|📝)/.test(ev.getTitle()) && ev.getTitle().indexOf(o.id) > -1) ev.deleteEvent();
@@ -750,6 +751,58 @@ function adminDone(id, wrapUp, sendRecap) {
   if (ev) { try { ev.setDescription(ev.getDescription().replace(/STATUS .*$/m, 'STATUS      Completed ' + fmt(new Date(), 'MMM d h:mm a'))); } catch (e) { } }
   if (sendRecap !== false && lines.length) sendWrapUp_(o, lines);
   return { ok: true, msg: 'Visit completed' + (sendRecap !== false && lines.length ? ' and recap sent to ' + o.name : '') + '.' };
+}
+
+// ---------------------------------------------------------------- owner override + test cleanup
+// David can book anything: any type, day, time, length or place. No notice, hours, zone, fee, daily-cap or
+// 6-month rules. Still adds his private travel blocks for in-person visits.
+function adminBookAnything(f) {
+  guard_();
+  f = f || {};
+  var type = ['site', 'video', 'call'].indexOf(f.type) > -1 ? f.type : 'call';
+  var start = new Date(f.start);
+  if (isNaN(start)) throw new Error('Pick a date and time.');
+  var len = Math.max(5, Math.min(600, Number(f.minutes) || (type === 'site' ? num('SITE_VISIT_MIN') : type === 'call' ? 15 : 30)));
+  var name = clip_(f.name, 80).trim() || 'GRTC appointment', email = clip_(f.email, 120).trim().toLowerCase(), invite = !!f.invite && /@/.test(email);
+  var o = {
+    id: uid_(), token: token_(), type: type, start: start, end: new Date(start.getTime() + len * 60000), name: name, email: email,
+    phone: clip_(f.phone, 30), org: clip_(f.org, 100), notes: clip_(f.notes, 800), source: 'owner', returning: 'yes',
+    flags: 'Booked by David (override)', windowLabel: windowLabel_(start), status: type === 'site' ? 'VERIFIED' : 'BOOKED', callOutcome: 'Owner booking'
+  };
+  if (type === 'site') {
+    var g = f.address ? geocode_(clip_(f.address, 200)) : { ok: false };
+    o.address = clip_(f.address, 200); o.verifiedAddress = g.ok ? g.formatted : o.address; o.driveMin = g.ok ? g.minutes : '';
+    o.zone = g.ok ? zoneFor_(g.minutes).zone : ''; o.fee = Number(f.fee) || 0; o.feeAgreedAt = o.fee ? new Date() : '';
+    var town = (String(o.verifiedAddress).split(',')[1] || '').trim();
+    var ev = cal_().createEvent('Tech Check · On-site · ' + name + (town ? ' · ' + town : ''), start, o.end, { location: o.verifiedAddress, description: bookingDescription_(o) + '\nSTATUS      Booked by David' });
+    o.eventId = ev.getId();
+    if (invite) addAttendee_(ev, email);
+    insert_(o); syncTravel_(o);
+    if (invite) sendConfirmed_(o, {});
+  } else {
+    if (invite) { var c = createRemoteEvent_(o); o.eventId = c.id; o.meetUrl = c.meet || ''; }
+    else { var ev2 = cal_().createEvent((type === 'call' ? 'Tech Check · Phone · ' : 'Tech Check · Video · ') + name, start, o.end, { description: bookingDescription_(o) }); o.eventId = ev2.getId(); }
+    insert_(o);
+    if (invite) sendBooked_(o);
+  }
+  CacheService.getScriptCache().remove('slots:' + type + ':0');
+  return { ok: true, msg: 'Booked: ' + name + ' · ' + dayLabel_(start) + ' ' + timeLabel_(start) + (invite ? ' · invite sent' : ' · no invite'), id: o.id };
+}
+// Test bookings use plus-addresses on the GRTC domain, e.g. david+test1@...; this clears them all.
+function isTestEmail_(email) {
+  var dom = String(owner()).split('@')[1];
+  return new RegExp('^[^@+]+\\+test[^@]*@' + dom.replace(/\./g, '\\.') + '$', 'i').test(String(email));
+}
+function adminClearTests() {
+  guard_();
+  var n = 0;
+  rows_().forEach(function (o) {
+    if (!isTestEmail_(o.email) || o.status === 'TEST_CLEARED') return;
+    removeEvent_(o.eventId); removeEvent_(o.callEventId); removeTravel_(o);
+    save_(o, { status: 'TEST_CLEARED', eventId: '', callEventId: '' }); n++;
+  });
+  ['site', 'video', 'call'].forEach(function (t) { CacheService.getScriptCache().remove('slots:' + t + ':0'); });
+  return { ok: true, msg: n + ' test booking(s) cleared from the calendar and log.' };
 }
 
 function removeEvent_(eventId) {
