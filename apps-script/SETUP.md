@@ -1,5 +1,7 @@
 # GRTC Booking 2.0 — setup (about 30–45 minutes)
 
+Already set up? Day-to-day use, settings, deploying and troubleshooting are in **RUNBOOK.md**.
+
 Do all of this signed in as **david@goldenratiotechnicalcollective.com**.
 Nothing here goes in GitHub except the public web app URL.
 
@@ -49,7 +51,7 @@ When you change code later: Deploy → Manage deployments → edit each → Vers
 3. Delete test rows from the Sheet (and test events) when done.
 
 ## How it decides things
-- **In person:** weekdays, arrival windows 10:00 / 11:30 / 1:00, max 3 a day, 48 h notice (48–60 h flagged "call first").
+- **In person:** weekdays, start times 10:00 / 11:30 / 1:00 (30-min visit + private 15-min wrap-up and drive blocks), max 3 a day, 48 h notice (48–60 h flagged "call first").
 - **Zones** (drive time): ≤30 min free · 30–45 $50 · 45–60 $75 · over 60 → plan together (call or video).
 - **Video/phone:** instant, ≥4 h notice, inside business hours.
 - **Requests:** email confirmation (30 min) → you approve within 4 business hours → hold lasts 6 business hours, always ending ≥30 h before the visit → confirmation call auto-booked after you accept.

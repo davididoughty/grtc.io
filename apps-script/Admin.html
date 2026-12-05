@@ -19,7 +19,7 @@
   dt { font: 600 11px/1.6 ui-monospace, monospace; letter-spacing: .08em; color: var(--muted); }
   dd { margin: 0; }
   label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
-  input[type=text], textarea { font: inherit; padding: 10px 12px; border: 1px solid #bec9c1; border-radius: 12px; }
+  input[type=text], input[type=email], input[type=number], input[type=datetime-local], input[type=date], select, textarea { font: inherit; padding: 10px 12px; border: 1px solid #bec9c1; border-radius: 12px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; }
   button, .btn { font: 600 15px Inter, sans-serif; min-height: 48px; padding: 0 20px; border-radius: 999px; border: 1px solid var(--forest); background: var(--forest); color: #fff; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
   button.alt, .btn.alt { background: #fff; color: var(--forest); border-color: var(--line); }
@@ -36,12 +36,54 @@
 
 <? if (view === 'list') { ?>
   <h1>Upcoming bookings</h1>
+  <details class="card" style="margin-bottom:12px">
+    <summary style="cursor:pointer;font-weight:600">+ Book anything (no rules)</summary>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+      <label>Type<select id="bt"><option value="call">Phone call</option><option value="video">Video (Meet)</option><option value="site">In-person</option></select></label>
+      <label>Date and time<input type="datetime-local" id="bs"></label>
+      <label>Length (minutes)<input type="number" id="bm" placeholder="default" min="5" max="600"></label>
+      <label>Name<input type="text" id="bn" maxlength="80"></label>
+      <label>Email<input type="email" id="be" maxlength="120"></label>
+      <label>Phone<input type="text" id="bp" maxlength="30"></label>
+      <label>Address (in-person)<input type="text" id="ba" maxlength="200"></label>
+      <label>Travel fee ($)<input type="number" id="bf" min="0" placeholder="0"></label>
+      <label>Notes<input type="text" id="bo" maxlength="800"></label>
+      <label style="flex-direction:row;align-items:center"><input type="checkbox" id="bi" checked> Send the customer an invite and confirmation email</label>
+      <button class="gold" onclick="bookAny()">Book it</button>
+    </div>
+  </details>
   <div class="list" style="display:flex;flex-direction:column;gap:8px">
   <? for (var i = 0; i < list.length; i++) { var r = list[i]; ?>
     <a href="<?= adminUrl ?>?page=approve&id=<?= r.id ?>"><span><b><?= r.name ?></b><?= r.org ? ' · ' + r.org : '' ?><br><span class="sub"><?= r.when ?> · <?= r.type ?></span></span><span class="status"><?= r.status ?></span></a>
   <? } ?>
   <? if (!list.length) { ?><p class="sub">Nothing upcoming.</p><? } ?>
   </div>
+  <details class="card" style="margin-top:12px">
+    <summary style="cursor:pointer;font-weight:600">Out for a day? Reschedule everyone</summary>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+      <label>Day<input type="date" id="cd"></label>
+      <label>Message to customers (optional)<input type="text" id="cn" maxlength="300" placeholder="Something came up on our side…"></label>
+      <button class="gold" onclick="clearDay()">Move everyone and block the day</button>
+    </div>
+  </details>
+  <p class="sub" style="margin-top:16px"><button class="alt" onclick="clearTests()">Clear test bookings (+test emails)</button></p>
+  <div id="msg" role="status" aria-live="polite"></div>
+  <script>
+    function out(t) { document.getElementById('msg').textContent = t; }
+    function bookAny() {
+      var v = function (id) { return document.getElementById(id).value; };
+      out('Booking…');
+      google.script.run.withSuccessHandler(function (r) { out(r.msg); setTimeout(function () { location.reload(); }, 1500); }).withFailureHandler(function (e) { out('Error: ' + e.message); })
+        .adminBookAnything({ type: v('bt'), start: v('bs') ? new Date(v('bs')).toISOString() : '', minutes: v('bm'), name: v('bn'), email: v('be'), phone: v('bp'), address: v('ba'), fee: v('bf'), notes: v('bo'), invite: document.getElementById('bi').checked });
+    }
+    function clearDay() {
+      var d = document.getElementById('cd').value; if (!d) { out('Pick a day first.'); return; }
+      if (!confirm('Move every booking on ' + d + ' and email those customers?')) return;
+      out('Working…');
+      google.script.run.withSuccessHandler(function (r) { out(r.msg); }).withFailureHandler(function (e) { out('Error: ' + e.message); }).adminClearDay(d, document.getElementById('cn').value);
+    }
+    function clearTests() { out('Clearing…'); google.script.run.withSuccessHandler(function (r) { out(r.msg); }).withFailureHandler(function (e) { out('Error: ' + e.message); }).adminClearTests(); }
+  </script>
 
 <? } else if (!booking) { ?>
   <h1>Request not found</h1>
@@ -99,6 +141,20 @@
     <label style="flex-direction:row;align-items:center;font-weight:500"><input type="checkbox" id="block"> If something's off, don't allow in-person bookings from this email/phone again</label>
   </div>
 
+  <? if (b.type === 'site' && ['CONFIRMED', 'VERIFIED', 'COMPLETED'].indexOf(b.status) > -1) { ?>
+  <div class="card">
+    <strong>Visit day</strong>
+    <span class="sub" style="font-size:13px"><?= b.onMyWayAt ? 'On my way sent ✓ · ' : '' ?><?= b.arrivedAt ? 'Arrived ✓ · ' : '' ?><?= b.doneAt ? 'Done ✓' : '' ?></span>
+    <div class="row">
+      <button class="alt" onclick="visit('adminOnMyWay')">On my way</button>
+      <button class="alt" onclick="visit('adminArrived')">Arrived</button>
+    </div>
+    <label>Recap for the customer (one point per line: what you saw, what you recommend, next step)
+      <textarea id="wrap" rows="5" maxlength="1500" style="font:inherit;padding:10px 12px;border:1px solid #d6d8d2;border-radius:12px"><?= b.wrapUp ?></textarea></label>
+    <div class="row"><button class="gold" onclick="finish(true)">Done · send recap</button><button class="alt" onclick="finish(false)">Done · no email</button></div>
+  </div>
+  <? } ?>
+
   <div id="msg" role="status" aria-live="polite"></div>
   <p class="sub"><a href="<?= adminUrl ?>?page=list">All upcoming bookings</a></p>
 
@@ -114,6 +170,8 @@
       if (fn === 'adminAccept') r.adminAccept(ID, c, p, w ? w.checked : false);
       else r[fn](ID, c);
     }
+    function visit(fn) { busy(true); google.script.run.withSuccessHandler(done).withFailureHandler(fail)[fn](ID); }
+    function finish(send) { busy(true); google.script.run.withSuccessHandler(done).withFailureHandler(fail).adminDone(ID, document.getElementById('wrap').value, send); }
     function call(outcome) {
       if (outcome === 'off' && !confirm('Decline in-person and offer a video or phone visit instead?')) return;
       busy(true);
