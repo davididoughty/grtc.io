@@ -53,6 +53,7 @@ function p_(t) { return '<p style="margin:0 0 14px;font-size:15px;line-height:1.
 function small_(t) { return '<p style="margin:14px 0 0;font-size:12px;line-height:1.6;color:' + BRAND.muted + '">' + t + '</p>'; }
 function first_(name) { return esc_(String(name).split(' ')[0]); }
 function textLink_() { return 'sms:' + prop('BUSINESS_SMS'); }
+function telLink_() { return 'tel:' + prop('BUSINESS_SMS'); }
 
 function ics_(o) {
   var f = function (d) { return Utilities.formatDate(new Date(d), 'UTC', "yyyyMMdd'T'HHmmss'Z'"); };
@@ -156,11 +157,13 @@ function sendReminder_(o, hours) {
 }
 
 function sendWelcomeBack_(person, last, nextDate) {
-  mail_(person.email, 'Welcome back to GRTC, ' + String(person.name).split(' ')[0], emailShell_('Great to hear from you again.',
-    p_('Your last free assessment was on <b>' + esc_(fmt(new Date(last.start || last.createdAt), 'MMMM d')) + '</b>. Calls, video visits and site walks all count toward one every 6 months, so your next free assessment opens <b>' + esc_(fmt(nextDate, 'MMMM d')) + '</b>.') +
-    p_('Until then, here\'s how we can help right away:') +
-    kv_([['SERVICE VISIT', '$125/hr · quoted and approved before any work'], ['ASSESSMENT', 'Business Technology Assessment · 2 hours · $300']]) +
-    btn_('Call or text to book', textLink_()) + btn_('Email David', 'mailto:' + prop('REPLY_TO') + '?subject=' + encodeURIComponent('Paid visit request'), false) + techCard_()));
+  var first = String(person.name).split(' ')[0];
+  mail_(person.email, 'So good to hear from you again, ' + first, emailShell_('Welcome back, ' + esc_(first) + '.',
+    p_('Thanks for coming back to GRTC. It means a lot. Your complimentary Tech Check on <b>' + esc_(fmt(new Date(last.start || last.createdAt), 'MMMM d')) + '</b> covers the current 6-month window (phone, video and on-site visits all share one), so your next complimentary visit opens <b>' + esc_(fmt(nextDate, 'MMMM d')) + '</b>.') +
+    p_('We\'d still love to help you now. Here are two easy ways to get going:') +
+    kv_([['SERVICE VISIT', '$125/hr · quoted and approved before any work starts'], ['ASSESSMENT', 'Business Technology Assessment · about 2 hours · $300 · includes a written plan']]) +
+    p_('Something unusual going on, like a move, an outage or a big change to your setup? Just call or text David. He\'s happy to talk it through and find what makes sense for you.') +
+    btn_('Call David', telLink_()) + btn_('Text David', textLink_(), false) + btn_('Reply by email', 'mailto:' + prop('REPLY_TO') + '?subject=' + encodeURIComponent('Booking with GRTC'), false) + techCard_()));
 }
 
 // -------------------------------------------------------------- emails to David

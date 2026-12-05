@@ -224,7 +224,7 @@
         (r.meet ? '<div class="bk-actions"><a class="btn" href="' + esc(r.meet) + '" target="_blank" rel="noopener">Join Google Meet</a></div>' : '') + tech() + '</div>';
     }
     if (r.result === 'repeat') {
-      return '<div class="bk-card"><h2>Welcome back.</h2><p>It looks like you\'ve had a free assessment in the last 6 months. We\'ve emailed ' + esc(r.email) + ' your next free date and the quickest ways we can help right now.</p>' + contactButtons(false) + '</div>';
+      return '<div class="bk-card"><h2>Welcome back, ' + first + '. Great to see you again.</h2><p>Your complimentary Tech Check from the past 6 months still covers this window. We\'ve emailed ' + esc(r.email) + ' the date your next one opens, plus paid visit options you can book right away.</p><p>Have a special situation? Call or text David directly. He\'s glad to talk it through.</p>' + contactButtons(false) + tech() + '</div>';
     }
     return fallback();
   }

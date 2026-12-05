@@ -437,6 +437,7 @@ function createRemoteEvent_(o) {
     } catch (e) { console.warn('Meet creation failed, falling back', e); }
   }
   var ev2 = cal_().createEvent(title, new Date(o.start), new Date(o.end), { description: desc, guests: o.email, sendInvites: true });
+  if (o.type === 'call') stripMeet_(ev2.getId()); // Calendar auto-adds Meet to events with guests; a phone call shouldn't have one
   return { id: ev2.getId(), meet: '' };
 }
 
@@ -560,7 +561,7 @@ function adminAccept(id, customerNote, privateNote, waiveFee) {
     changes.status = gate ? 'CONFIRMED' : 'VERIFIED';
     save_(o, changes);
     ev.setDescription(bookingDescription_(o) + '\nSTATUS      ' + (gate ? 'Confirmed · NOT VERIFIED (confirmation call pending)' : 'Confirmed · verified'));
-    addAttendee_(ev, o.email);
+    addAttendee_(ev, o.email); stripMeet_(ev.getId());
     syncTravel_(o);
     if (gate) scheduleConfirmationCall_(o);
     sendConfirmed_(o, { courtesy: courtesy, waived: !!waiveFee && originalFee > 0 });
@@ -710,7 +711,7 @@ function syncTravel_(o) {
       (o.parking ? '\nGETTING IN  ' + o.parking : '') + (o.privateNote ? '\nPRIVATE     ' + o.privateNote : '') +
       '\n\nPrivate to you. The customer never sees travel time.';
     var go = cal_().createEvent('🚗 Leave by ' + timeLabel_(leave) + ' · drive to ' + town + tentative + ' · ' + o.id, leave, start, { description: info, location: o.verifiedAddress });
-    var wr = wrap > 0 ? cal_().createEvent('📝 Wrap-up · notes + recap email' + tentative + ' · ' + o.id, end, wrapEnd, { description: 'Buffer after the ' + num('SITE_VISIT_MIN') + '-minute visit: finish up, then tap Done to send the recap.\n\n' + info }) : null;
+    var wr = wrap > 0 ? cal_().createEvent('📝 Wrap-up · notes + recap email' + tentative + ' · ' + o.id, end, wrapEnd, { description: 'Buffer after the ' + Math.round((end - start) / 60000) + '-minute visit: finish up, then tap Done to send the recap.\n\n' + info }) : null;
     var ret = cal_().createEvent('🚗 Drive back from ' + town + tentative + ' · ' + o.id, wrapEnd, back, { description: 'Phone calls can still be booked during this drive. Video can\'t.\n\n' + info });
     [go, wr, ret].filter(Boolean).forEach(function (ev) {
       try { ev.setVisibility(CalendarApp.Visibility.PRIVATE); } catch (e) { }
@@ -776,7 +777,7 @@ function adminBookAnything(f) {
     var town = (String(o.verifiedAddress).split(',')[1] || '').trim();
     var ev = cal_().createEvent('Tech Check · On-site · ' + name + (town ? ' · ' + town : ''), start, o.end, { location: o.verifiedAddress, description: bookingDescription_(o) + '\nSTATUS      Booked by David' });
     o.eventId = ev.getId();
-    if (invite) addAttendee_(ev, email);
+    if (invite) { addAttendee_(ev, email); stripMeet_(ev.getId()); }
     insert_(o); syncTravel_(o);
     if (invite) sendConfirmed_(o, {});
   } else {
@@ -803,6 +804,15 @@ function adminClearTests() {
   });
   ['site', 'video', 'call'].forEach(function (t) { CacheService.getScriptCache().remove('slots:' + t + ':0'); });
   return { ok: true, msg: n + ' test booking(s) cleared from the calendar and log.' };
+}
+
+function stripMeet_(eventId) {
+  if (!eventId || typeof Calendar === 'undefined') return;
+  try {
+    var id = String(eventId).replace(/@google\.com$/, ''), cid = prop('CALENDAR_ID');
+    var ev = Calendar.Events.get(cid, id);
+    if (ev && ev.conferenceData) Calendar.Events.patch({ conferenceData: null, hangoutLink: null }, cid, id, { conferenceDataVersion: 1, sendUpdates: 'none' });
+  } catch (e) { console.warn('stripMeet_', e); }
 }
 
 function removeEvent_(eventId) {
