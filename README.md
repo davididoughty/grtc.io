@@ -41,3 +41,9 @@ The supplied founder portrait is included in `assets/founder.jpg` and displayed 
 - Service pages have previous/next service links.
 - Hero artwork unchanged; `assets/hero-800.webp` and `assets/hero-1670.webp` (38 KB / 106 KB) are served to supporting browsers, `hero.png` remains the fallback.
 - Every page has a unique meta description, canonical URL and Open Graph tags.
+
+## Booking 2.0 (`/book/`)
+- Front end: `book/index.html`, `book/book.css`, `book/book.js` (no build step).
+- Back end: Google Apps Script in `apps-script/` (copy into script.google.com; see `apps-script/SETUP.md`).
+- Turn on by setting `bookingApi` in `config.js` to the public Apps Script URL. While empty, `/book/` still forwards to the current Google booking page exactly as before, so merging is safe at any time.
+- Never commit the admin URL, Turnstile secret or HubSpot token. They live in Apps Script → Script Properties.

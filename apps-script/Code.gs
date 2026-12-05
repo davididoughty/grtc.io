@@ -1,0 +1,726 @@
+/**
+ * GRTC Booking 2.0 — Google Apps Script backend
+ *
+ * One project, two deployments of the same code:
+ *   1. PUBLIC  — Execute as: Me · Who has access: Anyone            (the booking page calls this)
+ *   2. ADMIN   — Execute as: Me · Who has access: Only myself       (your approval page)
+ *
+ * Admin pages also check that the signed-in user is OWNER_EMAIL, so they never
+ * work from the public deployment even if someone finds the URL.
+ *
+ * Settings live in Project Settings → Script Properties (never in GitHub). See SETUP.md.
+ */
+
+// ---------------------------------------------------------------- settings
+var DEFAULTS = {
+  CALENDAR_ID: 'primary',
+  BASE_ADDRESS: 'South Coventry Township, PA 19465',
+  SITE_URL: 'https://goldenratiotechnicalcollective.com',
+  BOOK_URL: 'https://goldenratiotechnicalcollective.com/book/',
+  BUSINESS_PHONE: '(267) 279-9298',
+  BUSINESS_SMS: '+12672799298',
+  REPLY_TO: 'david@grtc.io',
+  FREE_MAX_MIN: '30', ZONE2_MAX_MIN: '45', ZONE3_MAX_MIN: '60',
+  FEE_ZONE2: '50', FEE_ZONE3: '75',
+  SITE_WINDOWS: '10:00,11:30,13:00',
+  SITE_MAX_PER_DAY: '3',
+  SITE_NOTICE_HOURS: '48', CALL_FIRST_HOURS: '60',
+  REMOTE_NOTICE_HOURS: '4',
+  HORIZON_DAYS: '14',
+  RESPONSE_BUSINESS_HOURS: '4', HOLD_BUSINESS_HOURS: '6', LOCK_HOURS_BEFORE: '30',
+  EMAIL_CONFIRM_MINUTES: '30',
+  FREE_PERIOD_DAYS: '183',
+  FEATURE_FEES: 'on', FEATURE_CALL_GATE: 'on', FEATURE_ELIGIBILITY: 'on',
+  FEATURE_SEEN_BEFORE: 'on', FEATURE_SUMMARY: 'on', FEATURE_CONTACTS: 'off', FEATURE_HUBSPOT: 'off'
+};
+// Business hours, minutes from midnight, by weekday (0 = Sunday)
+var HOURS = { 0: [600, 960], 1: [540, 1140], 2: [540, 1140], 3: [540, 1140], 4: [540, 1140], 5: [540, 1140], 6: [660, 1020] };
+
+function prop(k) {
+  var v = PropertiesService.getScriptProperties().getProperty(k);
+  return (v === null || v === '') ? (DEFAULTS[k] !== undefined ? DEFAULTS[k] : '') : v;
+}
+function num(k) { return Number(prop(k)); }
+function on(k) { return String(prop(k)).toLowerCase() === 'on'; }
+function owner() { return prop('OWNER_EMAIL') || Session.getEffectiveUser().getEmail(); }
+function tz() { return Session.getScriptTimeZone() || 'America/New_York'; }
+function fmt(d, p) { return Utilities.formatDate(d, tz(), p); }
+
+// ---------------------------------------------------------------- entry points
+function doGet(e) {
+  var p = (e && e.parameter) || {};
+  try {
+    if (p.page) return adminPage_(p);
+    switch (p.action) {
+      case 'slots': return json_(apiSlots_(p));
+      case 'zone': return json_(apiZone_(p));
+      case 'confirm': return confirmEmail_(p);
+      case 'pick': return pickSlot_(p);
+      case 'ping': return json_({ ok: true, time: new Date().toISOString() });
+      default: return json_({ ok: false, error: 'unknown_action' });
+    }
+  } catch (err) {
+    console.error(err);
+    return p.action === 'confirm' || p.action === 'pick'
+      ? page_('Something went wrong', 'Please call or text ' + prop('BUSINESS_PHONE') + ' and we\'ll sort it out.')
+      : json_({ ok: false, error: 'server_error' });
+  }
+}
+
+function doPost(e) {
+  try {
+    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (body.action === 'request') return json_(apiRequest_(body));
+    return json_({ ok: false, error: 'unknown_action' });
+  } catch (err) {
+    console.error(err);
+    return json_({ ok: false, error: 'server_error' });
+  }
+}
+
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+// ---------------------------------------------------------------- one-time setup
+/** Run once from the editor: creates the booking log Sheet and the timers. */
+function setup() {
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('SHEET_ID')) {
+    var ss = SpreadsheetApp.create('GRTC Bookings (do not edit headers)');
+    var sh = ss.getSheets()[0];
+    sh.setName('Bookings');
+    sh.getRange(1, 1, 1, COLS.length).setValues([COLS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    ss.insertSheet('Blocklist').getRange(1, 1, 1, 3).setValues([['value', 'reason', 'added']]);
+    props.setProperty('SHEET_ID', ss.getId());
+  }
+  if (!props.getProperty('OWNER_EMAIL')) props.setProperty('OWNER_EMAIL', Session.getEffectiveUser().getEmail());
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('tick').timeBased().everyMinutes(15).create();
+  ScriptApp.newTrigger('morningSummary').timeBased().atHour(7).everyDays(1).inTimezone(tz()).create();
+  Logger.log('Setup done. Sheet: https://docs.google.com/spreadsheets/d/' + props.getProperty('SHEET_ID'));
+}
+
+// ---------------------------------------------------------------- data store (Sheet)
+var COLS = ['id', 'token', 'createdAt', 'updatedAt', 'status', 'type', 'start', 'end', 'windowLabel', 'prefs',
+  'name', 'email', 'phone', 'contactPref', 'org', 'orgType', 'role', 'approverSelf', 'approverName', 'approverRole',
+  'approverContact', 'approverOnSite', 'returning', 'address', 'unit', 'locationName', 'verifiedAddress',
+  'driveMin', 'zone', 'fee', 'feeAgreedAt', 'parking', 'equipLoc', 'equipAccess', 'isp', 'accountHolder',
+  'notes', 'topics', 'newOwner', 'callFirst', 'flags', 'holdEnd', 'eventId', 'callEventId', 'customerNote',
+  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source'];
+
+function sheet_() { return SpreadsheetApp.openById(prop('SHEET_ID')).getSheetByName('Bookings'); }
+function rows_() {
+  var v = sheet_().getDataRange().getValues(), out = [];
+  for (var i = 1; i < v.length; i++) {
+    var o = { _row: i + 1 };
+    COLS.forEach(function (c, j) { o[c] = v[i][j]; });
+    out.push(o);
+  }
+  return out;
+}
+function find_(id) { return rows_().filter(function (r) { return r.id === id; })[0] || null; }
+function insert_(o) {
+  o.createdAt = o.updatedAt = new Date();
+  sheet_().appendRow(COLS.map(function (c) { return o[c] === undefined ? '' : o[c]; }));
+  return o;
+}
+function save_(o, changes) {
+  Object.keys(changes).forEach(function (k) { o[k] = changes[k]; });
+  o.updatedAt = new Date();
+  sheet_().getRange(o._row, 1, 1, COLS.length).setValues([COLS.map(function (c) { return o[c] === undefined ? '' : o[c]; })]);
+  return o;
+}
+function blocked_(email, phone) {
+  var sh = SpreadsheetApp.openById(prop('SHEET_ID')).getSheetByName('Blocklist');
+  var vals = sh.getDataRange().getValues().slice(1).map(function (r) { return String(r[0]).toLowerCase(); });
+  return vals.indexOf(String(email).toLowerCase()) > -1 || (phone && vals.indexOf(normPhone_(phone)) > -1);
+}
+
+// ---------------------------------------------------------------- helpers
+function uid_() { return 'TC-' + Utilities.getUuid().slice(0, 8).toUpperCase(); }
+function token_() { return Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, ''); }
+function normPhone_(p) { return String(p || '').replace(/\D/g, '').slice(-10); }
+function normText_(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+function normUnit_(s) { return normText_(s).replace(/^(suite|ste|unit|apt|apartment|#)/, ''); }
+function esc_(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function clip_(s, n) { return String(s || '').slice(0, n || 300); }
+function dayStart_(d) { var x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+function at_(day, minutes) { var x = dayStart_(day); x.setMinutes(minutes); return x; }
+function mins_(d) { return d.getHours() * 60 + d.getMinutes(); }
+function timeLabel_(d) { return fmt(d, 'h:mm a'); }
+function dayLabel_(d) { return fmt(d, 'EEE, MMM d'); }
+function windowLabel_(start) { var e = new Date(start.getTime() + 30 * 60000); return fmt(start, 'h:mm') + '–' + fmt(e, 'h:mm a'); }
+var GENERIC_DOMAINS = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'icloud.com', 'aol.com', 'comcast.net', 'verizon.net', 'live.com', 'msn.com', 'me.com', 'proton.me', 'protonmail.com'];
+
+function addBusinessHours_(start, hours) {
+  var left = hours * 60, t = new Date(start);
+  for (var guard = 0; guard < 30; guard++) {
+    var h = HOURS[t.getDay()], m = mins_(t);
+    if (m < h[0]) { t = at_(t, h[0]); m = h[0]; }
+    if (m >= h[1]) { t = at_(new Date(dayStart_(t).getTime() + 86400000), 0); continue; }
+    var room = h[1] - m;
+    if (room >= left) return new Date(t.getTime() + left * 60000);
+    left -= room;
+    t = at_(new Date(dayStart_(t).getTime() + 86400000), 0);
+  }
+  return t;
+}
+function inHours_(start, lenMin) {
+  var h = HOURS[start.getDay()], m = mins_(start);
+  return m >= h[0] && m + lenMin <= h[1];
+}
+
+// ---------------------------------------------------------------- calendar
+function cal_() { return CalendarApp.getCalendarById(prop('CALENDAR_ID')) || CalendarApp.getDefaultCalendar(); }
+function busyList_(from, to) {
+  return cal_().getEvents(from, to).filter(function (ev) {
+    if (ev.isAllDayEvent()) return /BLACKOUT|GRTC OFF|HOLIDAY/i.test(ev.getTitle());
+    return ev.getTransparency ? String(ev.getTransparency()) !== 'TRANSPARENT' : true;
+  }).map(function (ev) {
+    return { s: ev.isAllDayEvent() ? dayStart_(ev.getAllDayStartDate()) : ev.getStartTime(), e: ev.isAllDayEvent() ? ev.getAllDayEndDate() : ev.getEndTime(), title: ev.getTitle() };
+  });
+}
+function clash_(busy, s, e, padMin) {
+  var p = (padMin || 0) * 60000;
+  return busy.some(function (b) { return s.getTime() - p < b.e.getTime() && e.getTime() + p > b.s.getTime(); });
+}
+function siteCountOn_(busy, day) {
+  var d0 = dayStart_(day).getTime();
+  return busy.filter(function (b) { return dayStart_(b.s).getTime() === d0 && /Tech Check · On-site|\[HOLD/.test(b.title); }).length;
+}
+
+// ---------------------------------------------------------------- slots
+function computeSlots_(type) {
+  var now = new Date(), horizon = num('HORIZON_DAYS');
+  var from = dayStart_(now), to = new Date(from.getTime() + (horizon + 1) * 86400000);
+  var busy = busyList_(from, to), days = [];
+  var site = type === 'site', call = type === 'call';
+  var windows = prop('SITE_WINDOWS').split(',').map(function (s) { var p = s.trim().split(':'); return Number(p[0]) * 60 + Number(p[1] || 0); });
+  for (var i = 0; i <= horizon; i++) {
+    var day = new Date(from.getTime() + i * 86400000), wd = day.getDay(), slots = [], note = '';
+    if (site) {
+      if (wd === 0 || wd === 6) { note = 'weekend'; }
+      else if (siteCountOn_(busy, day) >= num('SITE_MAX_PER_DAY')) { note = 'full'; }
+      else windows.forEach(function (m) {
+        var s = at_(day, m), e = new Date(s.getTime() + 60 * 60000); // 30-min arrival window + 30-min visit
+        var lead = (s - now) / 3600000;
+        if (lead < num('SITE_NOTICE_HOURS')) return;
+        if (clash_(busy, s, e, 30)) return;
+        slots.push({ start: s.toISOString(), label: windowLabel_(s), callFirst: lead < num('CALL_FIRST_HOURS') });
+      });
+      if (!slots.length && !note) {
+        var anySoon = windows.some(function (m) { return (at_(day, m) - now) / 3600000 < num('SITE_NOTICE_HOURS'); });
+        note = anySoon ? 'soon' : 'full';
+      }
+    } else {
+      var len = call ? 15 : 30, h = HOURS[wd];
+      for (var m = h[0]; m + len <= h[1]; m += 30) {
+        var s2 = at_(day, m), e2 = new Date(s2.getTime() + len * 60000);
+        if ((s2 - now) / 3600000 < num('REMOTE_NOTICE_HOURS')) continue;
+        if (clash_(busy, s2, e2, 15)) continue;
+        slots.push({ start: s2.toISOString(), label: timeLabel_(s2) });
+      }
+      if (!slots.length) note = 'full';
+    }
+    days.push({ date: fmt(day, 'yyyy-MM-dd'), dow: fmt(day, 'EEE').toUpperCase(), num: Number(fmt(day, 'd')), label: dayLabel_(day), slots: slots, note: note });
+  }
+  return days;
+}
+function apiSlots_(p) {
+  var type = ['site', 'video', 'call'].indexOf(p.type) > -1 ? p.type : 'video';
+  var cache = CacheService.getScriptCache(), key = 'slots:' + type, hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  var res = { ok: true, type: type, days: computeSlots_(type), updated: new Date().toISOString() };
+  cache.put(key, JSON.stringify(res), 120);
+  return res;
+}
+function slotStillOpen_(type, startIso) {
+  CacheService.getScriptCache().remove('slots:' + type);
+  return computeSlots_(type).some(function (d) { return d.slots.some(function (s) { return s.start === startIso; }); });
+}
+
+// ---------------------------------------------------------------- address + zones
+function geocode_(address) {
+  var cache = CacheService.getScriptCache(), key = 'geo:' + normText_(address).slice(0, 200), hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  var g = Maps.newGeocoder().setRegion('us').geocode(address), out = { ok: false };
+  if (g.status === 'OK' && g.results.length) {
+    var r = g.results[0], types = r.types || [];
+    var precise = !r.partial_match && (types.indexOf('street_address') > -1 || types.indexOf('premise') > -1 || types.indexOf('subpremise') > -1);
+    var town = '';
+    (r.address_components || []).forEach(function (c) { if (c.types.indexOf('locality') > -1) town = c.long_name; });
+    var mins = null;
+    try {
+      var d = Maps.newDirectionFinder().setOrigin(prop('BASE_ADDRESS')).setDestination(r.formatted_address).setMode(Maps.DirectionFinder.Mode.DRIVING).getDirections();
+      if (d.routes && d.routes.length) mins = Math.round(d.routes[0].legs[0].duration.value / 60);
+    } catch (e) { console.warn('directions failed', e); }
+    out = { ok: true, verified: precise, formatted: r.formatted_address, town: town, minutes: mins };
+  }
+  cache.put(key, JSON.stringify(out), 21600);
+  return out;
+}
+function zoneFor_(minutes) {
+  if (minutes === null || minutes === undefined) return { zone: 4, fee: 0 };
+  if (!on('FEATURE_FEES')) return { zone: minutes <= num('ZONE3_MAX_MIN') ? 1 : 4, fee: 0 };
+  if (minutes <= num('FREE_MAX_MIN')) return { zone: 1, fee: 0 };
+  if (minutes <= num('ZONE2_MAX_MIN')) return { zone: 2, fee: num('FEE_ZONE2') };
+  if (minutes <= num('ZONE3_MAX_MIN')) return { zone: 3, fee: num('FEE_ZONE3') };
+  return { zone: 4, fee: 0 };
+}
+function servedStatuses_() { return ['REQUESTED', 'CONFIRMED', 'VERIFIED', 'BOOKED', 'COMPLETED']; }
+function seenBefore_(formatted, unit) {
+  var a = normText_(formatted), u = normUnit_(unit);
+  return rows_().some(function (r) {
+    return servedStatuses_().indexOf(r.status) > -1 && normText_(r.verifiedAddress) === a && normUnit_(r.unit) === u;
+  });
+}
+function apiZone_(p) {
+  var address = clip_(p.address, 200), unit = clip_(p.unit, 40);
+  if (address.length < 6) return { ok: false, error: 'address_required' };
+  var rl = CacheService.getScriptCache(), k = 'zrl:' + normText_(address).slice(0, 60), n = Number(rl.get(k) || 0);
+  if (n > 20) return { ok: false, error: 'slow_down' };
+  rl.put(k, String(n + 1), 3600);
+  var g = geocode_(address);
+  if (!g.ok) return { ok: true, verified: false };
+  var z = zoneFor_(g.minutes);
+  return {
+    ok: true, verified: g.verified, formatted: g.formatted, town: g.town, minutes: g.minutes, zone: z.zone, fee: z.fee,
+    seenBefore: on('FEATURE_SEEN_BEFORE') && g.verified ? seenBefore_(g.formatted, unit) : false
+  };
+}
+
+// ---------------------------------------------------------------- request intake
+function verifyTurnstile_(tokenStr) {
+  var secret = prop('TURNSTILE_SECRET');
+  if (!secret) return true;
+  if (!tokenStr) return false;
+  var r = UrlFetchApp.fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'post', payload: { secret: secret, response: tokenStr }, muteHttpExceptions: true });
+  try { return JSON.parse(r.getContentText()).success === true; } catch (e) { return false; }
+}
+
+function apiRequest_(b) {
+  // --- bot and abuse checks (quietly succeed-looking for bots)
+  if (b.website) return { ok: true, result: 'checkInbox', email: '' };
+  if (Number(b.elapsed || 0) < 8000) return { ok: false, error: 'too_fast' };
+  if (!verifyTurnstile_(b.turnstile)) return { ok: false, error: 'verify_failed' };
+  var type = ['site', 'video', 'call'].indexOf(b.type) > -1 ? b.type : null;
+  var email = clip_(b.email, 120).trim().toLowerCase(), name = clip_(b.name, 80).trim(), phone = clip_(b.phone, 30).trim();
+  if (!type || !name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !b.start) return { ok: false, error: 'missing_fields' };
+  if (type !== 'video' && normPhone_(phone).length < 10) return { ok: false, error: 'phone_required' };
+  if (blocked_(email, phone)) return { ok: false, error: 'call_us' };
+  var cache = CacheService.getScriptCache(), rk = 'rl:' + email, cnt = Number(cache.get(rk) || 0);
+  if (cnt >= 3) return { ok: false, error: 'slow_down' };
+  cache.put(rk, String(cnt + 1), 3600);
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var all = rows_(), now = new Date();
+    // --- eligibility: one free assessment per business/household per period
+    var since = new Date(now.getTime() - num('FREE_PERIOD_DAYS') * 86400000);
+    var mine = all.filter(function (r) { return r.email === email || (phone && normPhone_(r.phone) === normPhone_(phone)); });
+    var recent = mine.filter(function (r) { return servedStatuses_().indexOf(r.status) > -1 && new Date(r.createdAt) > since; });
+    var returning = mine.some(function (r) { return ['VERIFIED', 'BOOKED', 'COMPLETED'].indexOf(r.status) > -1; });
+    if (on('FEATURE_ELIGIBILITY') && recent.length && !b.newOwner) {
+      var last = recent.sort(function (x, y) { return new Date(y.createdAt) - new Date(x.createdAt); })[0];
+      var next = new Date(new Date(last.createdAt).getTime() + num('FREE_PERIOD_DAYS') * 86400000);
+      insert_({ id: uid_(), token: token_(), status: 'REPEAT_BLOCKED', type: type, name: name, email: email, phone: phone, org: clip_(b.org, 100), source: clip_(b.source, 40) });
+      sendWelcomeBack_({ name: name, email: email }, last, next);
+      return { ok: true, result: 'repeat', email: email };
+    }
+    // --- flags for David (never auto-blocks: neighbours in other suites stay eligible)
+    var flags = [];
+    var dom = email.split('@')[1];
+    all.forEach(function (r) {
+      if (r.email === email || servedStatuses_().indexOf(r.status) < 0 || new Date(r.createdAt) < since) return;
+      if (b.org && normText_(r.org) && normText_(r.org) === normText_(b.org)) flags.push('Same business name as ' + r.id);
+      else if (GENERIC_DOMAINS.indexOf(dom) < 0 && String(r.email).split('@')[1] === dom) flags.push('Same company email domain as ' + r.id);
+    });
+    if (b.newOwner) flags.push('Customer says they are a new owner/new to this location');
+
+    var start = new Date(b.start);
+    if (isNaN(start) || !slotStillOpen_(type, b.start)) return { ok: false, error: 'slot_taken' };
+
+    var o = {
+      id: uid_(), token: token_(), type: type, start: start, name: name, email: email, phone: phone,
+      contactPref: clip_(b.contactPref, 20), org: clip_(b.org, 100), orgType: clip_(b.orgType, 20), role: clip_(b.role, 40),
+      approverSelf: b.approverSelf === false ? 'no' : 'yes', approverName: clip_(b.approverName, 80), approverRole: clip_(b.approverRole, 40),
+      approverContact: clip_(b.approverContact, 80), approverOnSite: clip_(b.approverOnSite, 20), returning: returning ? 'yes' : 'no',
+      topics: clip_((b.topics || []).join(', '), 300), notes: clip_(b.notes, 800), newOwner: b.newOwner ? 'yes' : '',
+      flags: flags.join(' | '), source: clip_(b.source, 40)
+    };
+
+    if (type === 'site') {
+      var g = geocode_(clip_(b.address, 200));
+      if (!g.ok || !g.verified) return { ok: false, error: 'address_unverified' };
+      var z = zoneFor_(g.minutes);
+      if (z.zone === 4) return { ok: false, error: 'plan_together' };
+      if (z.fee && !b.feeAgreed) return { ok: false, error: 'fee_not_agreed' };
+      var lead = (start - now) / 3600000;
+      o.end = new Date(start.getTime() + 60 * 60000);
+      o.windowLabel = windowLabel_(start);
+      o.address = clip_(b.address, 200); o.unit = clip_(b.unit, 40); o.locationName = clip_(b.locationName, 80);
+      o.verifiedAddress = g.formatted; o.driveMin = g.minutes; o.zone = z.zone; o.fee = z.fee;
+      o.feeAgreedAt = z.fee ? now : '';
+      o.prefs = JSON.stringify((b.prefs || []).slice(0, 2));
+      o.parking = clip_(b.parking, 200); o.equipLoc = clip_(b.equipLoc, 60); o.equipAccess = clip_(b.equipAccess, 60);
+      o.isp = clip_(b.isp, 40); o.accountHolder = clip_(b.accountHolder, 40);
+      o.callFirst = lead < num('CALL_FIRST_HOURS') ? 'yes' : '';
+      if (seenBefore_(g.formatted, o.unit)) o.flags = [o.flags, 'Address + unit assessed before'].filter(String).join(' | ');
+      var ev = cal_().createEvent('[HOLD · unconfirmed] Tech Check · ' + name + ' · ' + (g.town || ''), start, o.end, { description: 'Waiting for the customer to confirm their email. Booking ' + o.id, location: g.formatted });
+      o.eventId = ev.getId();
+      if (returning) {
+        o.status = 'REQUESTED';
+        o.holdEnd = holdEndFor_(now, start);
+        ev.setTitle('[HOLD] Tech Check · ' + name + ' · ' + (g.town || ''));
+        insert_(o);
+        sendRequestReceived_(o); sendApprovalRequest_(o); syncContact_(o);
+        return { ok: true, result: 'requested', id: o.id, email: email };
+      }
+      o.status = 'PENDING_EMAIL';
+      insert_(o);
+      sendConfirmEmail_(o);
+      return { ok: true, result: 'checkInbox', email: email };
+    }
+
+    // --- video / phone: confirmed instantly
+    var len = type === 'call' ? 15 : 30;
+    o.end = new Date(start.getTime() + len * 60000);
+    o.status = 'BOOKED';
+    var created = createRemoteEvent_(o);
+    o.eventId = created.id; o.meetUrl = created.meet || '';
+    insert_(o);
+    sendBooked_(o);
+    syncContact_(o);
+    return { ok: true, result: 'booked', id: o.id, when: dayLabel_(start) + ' · ' + timeLabel_(start), meet: o.meetUrl, email: email };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function holdEndFor_(from, start) {
+  var a = addBusinessHours_(from, num('HOLD_BUSINESS_HOURS'));
+  var b = new Date(new Date(start).getTime() - num('LOCK_HOURS_BEFORE') * 3600000);
+  return a < b ? a : b;
+}
+
+function createRemoteEvent_(o) {
+  var title = (o.type === 'call' ? 'Tech Check · Phone · ' : 'Tech Check · Video · ') + o.name + (o.org ? ' · ' + o.org : '');
+  var desc = bookingDescription_(o);
+  if (o.type === 'video' && typeof Calendar !== 'undefined') {
+    try {
+      var ev = Calendar.Events.insert({
+        summary: title, description: desc,
+        start: { dateTime: new Date(o.start).toISOString() }, end: { dateTime: new Date(o.end).toISOString() },
+        attendees: [{ email: o.email }],
+        conferenceData: { createRequest: { requestId: o.id, conferenceSolutionKey: { type: 'hangoutsMeet' } } }
+      }, prop('CALENDAR_ID'), { conferenceDataVersion: 1, sendUpdates: 'all' });
+      return { id: ev.id + '@google.com', meet: ev.hangoutLink || '' };
+    } catch (e) { console.warn('Meet creation failed, falling back', e); }
+  }
+  var ev2 = cal_().createEvent(title, new Date(o.start), new Date(o.end), { description: desc, guests: o.email, sendInvites: true });
+  return { id: ev2.getId(), meet: '' };
+}
+
+function bookingDescription_(o) {
+  var L = [];
+  L.push('PASS        ' + o.id);
+  if (o.type === 'site') {
+    L.push('ARRIVAL     ' + dayLabel_(new Date(o.start)) + ' · ' + o.windowLabel);
+    L.push('ADDRESS     ✓ ' + o.verifiedAddress + (o.unit ? ' · ' + o.unit : ''));
+    L.push('ZONE / FEE  ' + (o.fee ? '$' + o.fee + ' travel fee agreed ' + fmt(new Date(o.feeAgreedAt), 'MMM d h:mm a') : 'Home area · no travel fee'));
+    if (o.parking) L.push('GETTING IN  ' + o.parking);
+    if (o.equipLoc) L.push('EQUIPMENT   ' + o.equipLoc + (o.equipAccess ? ' · ' + o.equipAccess : ''));
+    if (o.isp) L.push('ISP         ' + o.isp + (o.accountHolder ? ' · holder: ' + o.accountHolder : ''));
+  }
+  if (o.org) L.push('SITE        ' + o.org + (o.locationName ? ' · ' + o.locationName : ''));
+  L.push('APPROVER    ' + (o.approverSelf === 'no' ? (o.approverName + ' (' + (o.approverRole || '') + ') · on site: ' + (o.approverOnSite || '?')) : o.name + ' can approve'));
+  if (o.topics) L.push('LOOKING AT  ' + o.topics);
+  if (o.notes) L.push('NOTES       ' + o.notes);
+  L.push('CONTACT     ' + o.name + ' · ' + (o.phone || '') + ' · ' + o.email);
+  return L.join('\n');
+}
+
+// ---------------------------------------------------------------- email confirmation (public link)
+function confirmEmail_(p) {
+  var o = find_(p.id);
+  if (!o || o.token !== p.t) return page_('Link not recognised', 'This confirmation link isn\'t valid. Please book again or call/text us.');
+  if (o.status !== 'PENDING_EMAIL') return page_('Already confirmed', 'Thanks, ' + esc_(o.name) + '. Your request is with David.');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var now = new Date(), start = new Date(o.start);
+    var expired = now - new Date(o.createdAt) > num('EMAIL_CONFIRM_MINUTES') * 60000;
+    var ev = o.eventId ? cal_().getEventById(o.eventId) : null;
+    if (expired) {
+      if (ev) { try { ev.deleteEvent(); } catch (e) { } }
+      if (!slotStillOpen_('site', new Date(o.start).toISOString())) {
+        save_(o, { status: 'EXPIRED_UNCONFIRMED' });
+        return page_('That time has filled', 'Sorry, ' + esc_(o.name) + '. The time you picked was taken while we waited. <a href="' + esc_(prop('BOOK_URL')) + '">Pick another time</a>.');
+      }
+      ev = cal_().createEvent('[HOLD] Tech Check · ' + o.name, start, new Date(o.end), { location: o.verifiedAddress });
+    }
+    if (ev) { ev.setTitle('[HOLD] Tech Check · ' + o.name + ' · ' + (o.verifiedAddress.split(',')[1] || '').trim()); ev.setDescription(bookingDescription_(o) + '\n\nSTATUS      Requested · awaiting your approval'); }
+    save_(o, { status: 'REQUESTED', eventId: ev ? ev.getId() : '', holdEnd: holdEndFor_(now, start) });
+  } finally { lock.releaseLock(); }
+  sendRequestReceived_(o); sendApprovalRequest_(o); syncContact_(o);
+  return page_('Request confirmed', 'Thanks, ' + esc_(o.name) + '. Your request is with David. He confirms in-person visits personally, usually within a few business hours, then gives you a quick call to go over the details.');
+}
+
+// Customer picks one of the times David suggested
+function pickSlot_(p) {
+  var o = find_(p.id);
+  if (!o || o.token !== p.t) return page_('Link not recognised', 'Please book again or call/text us.');
+  if (['OPTIONS_SENT', 'EXPIRED'].indexOf(o.status) < 0) return page_('Already handled', 'This request has already been updated. Check your email for the latest.');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    if (!slotStillOpen_('site', p.start)) return page_('That time just filled', 'Sorry about that. <a href="' + esc_(prop('BOOK_URL')) + '">See open times</a> or call/text us.');
+    var start = new Date(p.start), end = new Date(start.getTime() + 60 * 60000);
+    var ev = cal_().createEvent('[HOLD] Tech Check · ' + o.name, start, end, { location: o.verifiedAddress, description: bookingDescription_(o) });
+    save_(o, { start: start, end: end, windowLabel: windowLabel_(start), eventId: ev.getId(), status: 'REQUESTED', holdEnd: holdEndFor_(new Date(), start) });
+  } finally { lock.releaseLock(); }
+  sendApprovalRequest_(o);
+  return page_('Got it', 'Thanks, ' + esc_(o.name) + '. ' + dayLabel_(new Date(o.start)) + ', ' + o.windowLabel + ' is held for you. David will confirm shortly.');
+}
+
+// ---------------------------------------------------------------- admin (signed-in owner only)
+function isOwner_() {
+  var u = Session.getActiveUser().getEmail();
+  return u && u.toLowerCase() === owner().toLowerCase();
+}
+function adminPage_(p) {
+  if (!isOwner_()) return page_('Sign in required', 'This page is only available to GRTC when signed in.');
+  var t = HtmlService.createTemplateFromFile('Admin');
+  t.view = p.page === 'list' ? 'list' : 'approve';
+  t.booking = p.id ? publicView_(find_(p.id)) : null;
+  t.list = t.view === 'list' ? upcoming_() : [];
+  t.adminUrl = ScriptApp.getService().getUrl();
+  return t.evaluate().setTitle('GRTC · Approvals').addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+function publicView_(o) {
+  if (!o) return null;
+  var v = {}; COLS.forEach(function (c) { v[c] = o[c] instanceof Date ? o[c].toISOString() : o[c]; });
+  v.when = o.start ? dayLabel_(new Date(o.start)) + ' · ' + (o.type === 'site' ? 'arrive ' + o.windowLabel : timeLabel_(new Date(o.start))) : '';
+  v.holdEndLabel = o.holdEnd ? fmt(new Date(o.holdEnd), 'EEE h:mm a') : '';
+  v.expired = o.status === 'EXPIRED';
+  v.hoursAway = o.start ? Math.round((new Date(o.start) - new Date()) / 3600000) : null;
+  v.stillOpen = (o.status === 'EXPIRED' && o.type === 'site') ? slotStillOpen_('site', new Date(o.start).toISOString()) : null;
+  v.prefsList = o.prefs ? JSON.parse(o.prefs).map(function (s) { return dayLabel_(new Date(s)) + ' · ' + windowLabel_(new Date(s)); }) : [];
+  return v;
+}
+function upcoming_() {
+  var now = new Date();
+  return rows_().filter(function (r) { return r.start && new Date(r.start) > new Date(now.getTime() - 86400000) && ['REQUESTED', 'CONFIRMED', 'VERIFIED', 'BOOKED', 'EXPIRED'].indexOf(r.status) > -1; })
+    .sort(function (a, b) { return new Date(a.start) - new Date(b.start); })
+    .map(function (r) { return { id: r.id, status: r.status, type: r.type, name: r.name, org: r.org, when: dayLabel_(new Date(r.start)) + ' · ' + (r.type === 'site' ? r.windowLabel : timeLabel_(new Date(r.start))) }; });
+}
+function guard_() { if (!isOwner_()) throw new Error('Not authorised'); }
+
+function adminAccept(id, customerNote, privateNote, waiveFee) {
+  guard_();
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  var o;
+  try {
+    o = find_(id);
+    if (!o) throw new Error('Not found');
+    var start = new Date(o.start), now = new Date(), courtesy = false;
+    if (o.status === 'EXPIRED') {
+      if ((start - now) / 3600000 < 24) return { ok: false, msg: 'Inside 24 hours: call the customer to arrange a priority visit instead.' };
+      if (!slotStillOpen_('site', start.toISOString())) return { ok: false, msg: 'That time has been taken since. Use Suggest times.' };
+      courtesy = true;
+    } else if (o.status !== 'REQUESTED') return { ok: false, msg: 'This request is ' + o.status + '.' };
+    var ev = o.eventId ? cal_().getEventById(o.eventId) : null;
+    if (!ev) ev = cal_().createEvent('Tech Check', start, new Date(o.end));
+    var town = (o.verifiedAddress.split(',')[1] || '').trim();
+    ev.setTitle('Tech Check · On-site · ' + o.name + ' · ' + town);
+    ev.setLocation(o.verifiedAddress + (o.unit ? ', ' + o.unit : ''));
+    var originalFee = Number(o.fee) || 0, fee = waiveFee ? 0 : o.fee;
+    var changes = { customerNote: clip_(customerNote, 300), privateNote: clip_(privateNote, 500), fee: fee };
+    var gate = on('FEATURE_CALL_GATE') && o.returning !== 'yes';
+    changes.status = gate ? 'CONFIRMED' : 'VERIFIED';
+    save_(o, changes);
+    ev.setDescription(bookingDescription_(o) + (o.privateNote ? '\nPRIVATE     ' + o.privateNote : '') + '\nSTATUS      ' + (gate ? 'Confirmed · NOT VERIFIED (confirmation call pending)' : 'Confirmed · verified'));
+    addAttendee_(ev, o.email);
+    if (gate) scheduleConfirmationCall_(o);
+    sendConfirmed_(o, { courtesy: courtesy, waived: !!waiveFee && originalFee > 0 });
+  } finally { lock.releaseLock(); }
+  return { ok: true, msg: 'Confirmed. ' + o.name + ' has been emailed.' };
+}
+
+function adminSuggest(id, note) {
+  guard_();
+  var o = find_(id); if (!o) throw new Error('Not found');
+  removeEvent_(o.eventId);
+  var options = [];
+  computeSlots_('site').forEach(function (d) { d.slots.forEach(function (s) { if (options.length < 3 && s.start !== new Date(o.start).toISOString()) options.push(s.start); }); });
+  save_(o, { status: 'OPTIONS_SENT', eventId: '' });
+  sendOptions_(o, options, clip_(note, 300), false);
+  return { ok: true, msg: 'Other times sent to ' + o.name + '.' };
+}
+
+function adminOfferRemote(id, note) {
+  guard_();
+  var o = find_(id); if (!o) throw new Error('Not found');
+  removeEvent_(o.eventId); removeEvent_(o.callEventId);
+  save_(o, { status: 'DECLINED', eventId: '', callEventId: '' });
+  sendOfferRemote_(o, clip_(note, 300));
+  return { ok: true, msg: 'Video/phone offer sent to ' + o.name + '.' };
+}
+
+function adminCallOutcome(id, outcome, block) {
+  guard_();
+  var o = find_(id); if (!o) throw new Error('Not found');
+  if (outcome === 'spoke') {
+    save_(o, { callOutcome: 'Spoke ' + fmt(new Date(), 'MMM d h:mm a'), status: o.status === 'CONFIRMED' ? 'VERIFIED' : o.status });
+    removeEvent_(o.callEventId);
+    var ev = o.eventId ? cal_().getEventById(o.eventId) : null;
+    if (ev) ev.setDescription(ev.getDescription().replace(/STATUS .*$/m, 'STATUS      Confirmed · verified by call ' + fmt(new Date(), 'MMM d')));
+    return { ok: true, msg: 'Marked verified.' };
+  }
+  if (outcome === 'noanswer') {
+    save_(o, { callOutcome: 'No answer ' + fmt(new Date(), 'MMM d h:mm a') });
+    sendMissedCall_(o);
+    return { ok: true, msg: 'No-answer email sent.' };
+  }
+  if (outcome === 'off') {
+    if (block) {
+      var sh = SpreadsheetApp.openById(prop('SHEET_ID')).getSheetByName('Blocklist');
+      sh.appendRow([o.email, 'flagged on call ' + o.id, new Date()]);
+      if (o.phone) sh.appendRow([normPhone_(o.phone), 'flagged on call ' + o.id, new Date()]);
+    }
+    return adminOfferRemote(id, '');
+  }
+  throw new Error('Unknown outcome');
+}
+
+function addAttendee_(ev, email) {
+  try {
+    if (typeof Calendar !== 'undefined') {
+      var id = ev.getId().replace(/@google\.com$/, '');
+      Calendar.Events.patch({ attendees: [{ email: email }] }, prop('CALENDAR_ID'), id, { sendUpdates: 'all' });
+      return;
+    }
+  } catch (e) { console.warn('advanced patch failed, using addGuest', e); }
+  try { ev.addGuest(email); } catch (e2) { }
+}
+
+function removeEvent_(eventId) {
+  if (!eventId) return;
+  try { var ev = cal_().getEventById(eventId); if (ev) ev.deleteEvent(); } catch (e) { console.warn(e); }
+}
+
+// Books the 15-min confirmation call on David's calendar after he accepts.
+function scheduleConfirmationCall_(o) {
+  var now = new Date(), visit = new Date(o.start);
+  var limitA = addBusinessHours_(now, 10); // within one business day
+  var limitB = new Date(visit.getTime() - 24 * 3600000);
+  var limit = limitA < limitB ? limitA : limitB;
+  var t = new Date(Math.ceil((now.getTime() + 30 * 60000) / (15 * 60000)) * 15 * 60000);
+  var busy = busyList_(now, new Date(limit.getTime() + 3600000));
+  while (t.getTime() + 15 * 60000 <= limit.getTime()) {
+    if (!inHours_(t, 15)) {
+      var h = HOURS[t.getDay()];
+      t = mins_(t) < h[0] ? at_(t, h[0]) : at_(new Date(dayStart_(t).getTime() + 86400000), HOURS[new Date(dayStart_(t).getTime() + 86400000).getDay()][0]);
+      continue;
+    }
+    var e = new Date(t.getTime() + 15 * 60000);
+    if (!clash_(busy, t, e, 5)) {
+      var ev = cal_().createEvent('☎ Confirmation call · ' + o.name + (o.org ? ' · ' + o.org : ''), t, e, {
+        description: 'CALL        ' + o.phone + ' · prefers ' + (o.contactPref || 'call') + '\n' + bookingDescription_(o) +
+          '\nCHECK       Name · address/suite · who is on site · room access · what they need\nOPEN        ' + adminLink_(o.id)
+      });
+      save_(o, { callEventId: ev.getId() });
+      return true;
+    }
+    t = new Date(t.getTime() + 15 * 60000);
+  }
+  mail_(owner(), 'Schedule a confirmation call · ' + o.name, emailShell_('No open slot for the confirmation call', '<p>' + esc_(o.name) + ' (' + esc_(o.phone) + ') needs a quick call before ' + esc_(dayLabel_(visit)) + '. Your calendar had no free 15 minutes in time, so please fit it in.</p><p><a href="' + adminLink_(o.id) + '">Open approval page</a></p>', false));
+  return false;
+}
+function adminLink_(id) { return (prop('ADMIN_URL') || ScriptApp.getService().getUrl()) + '?page=approve&id=' + encodeURIComponent(id); }
+function publicLink_(params) {
+  var q = Object.keys(params).map(function (k) { return k + '=' + encodeURIComponent(params[k]); }).join('&');
+  return prop('PUBLIC_URL') + '?' + q;
+}
+
+// ---------------------------------------------------------------- timers
+/** Every 15 minutes: expiries, fallbacks and reminders. */
+function tick() {
+  var now = new Date(), lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+  try {
+    rows_().forEach(function (o) {
+      var start = o.start ? new Date(o.start) : null;
+      if (o.status === 'PENDING_EMAIL' && now - new Date(o.createdAt) > num('EMAIL_CONFIRM_MINUTES') * 60000) {
+        removeEvent_(o.eventId); save_(o, { status: 'EXPIRED_UNCONFIRMED', eventId: '' });
+      } else if (o.status === 'REQUESTED' && o.holdEnd && now > new Date(o.holdEnd)) {
+        removeEvent_(o.eventId);
+        var options = [];
+        computeSlots_('site').forEach(function (d) { d.slots.forEach(function (s) { if (options.length < 3) options.push(s.start); }); });
+        save_(o, { status: 'EXPIRED', eventId: '' });
+        sendOptions_(o, options, '', true);
+        mail_(owner(), 'Hold expired · ' + o.name, emailShell_('A request expired', '<p>' + esc_(o.name) + '\'s request for ' + esc_(dayLabel_(start)) + ' wasn\'t answered in time. They\'ve been sent other options. You can still courtesy-confirm it from the <a href="' + adminLink_(o.id) + '">approval page</a> if the time is free.</p>', false));
+      } else if (['CONFIRMED', 'VERIFIED', 'BOOKED'].indexOf(o.status) > -1 && start && start > now) {
+        var h = (start - now) / 3600000;
+        if (!o.remind24 && h <= 24 && h > 3) { sendReminder_(o, 24); save_(o, { remind24: now }); }
+        else if (!o.remind2 && h <= 2.25 && h > 0) { sendReminder_(o, 2); save_(o, { remind2: now }); }
+      } else if (['CONFIRMED', 'VERIFIED', 'BOOKED'].indexOf(o.status) > -1 && start && now - start > 3 * 3600000) {
+        save_(o, { status: 'COMPLETED' });
+      }
+    });
+  } finally { lock.releaseLock(); }
+}
+
+/** 7 AM daily summary to David. */
+function morningSummary() {
+  if (!on('FEATURE_SUMMARY')) return;
+  var now = new Date(), end = new Date(dayStart_(now).getTime() + 86400000);
+  var today = cal_().getEvents(dayStart_(now), end).filter(function (ev) { return /Tech Check|Confirmation call/.test(ev.getTitle()); });
+  var all = rows_();
+  var waiting = all.filter(function (r) { return r.status === 'REQUESTED'; });
+  var unverified = all.filter(function (r) { return r.status === 'CONFIRMED' && new Date(r.start) > now; });
+  var unconfirmedEmails = all.filter(function (r) { return r.status === 'EXPIRED_UNCONFIRMED' && now - new Date(r.updatedAt) < 86400000; }).length;
+  var li = function (arr, f) { return arr.length ? '<ul>' + arr.map(f).join('') + '</ul>' : '<p style="color:#62706b">None.</p>'; };
+  var body = '<h3>Today</h3>' + li(today, function (ev) { return '<li><b>' + esc_(fmt(ev.getStartTime(), 'h:mm a')) + '</b> · ' + esc_(ev.getTitle()) + '</li>'; }) +
+    '<h3>Waiting on you</h3>' + li(waiting, function (r) { return '<li><a href="' + adminLink_(r.id) + '">' + esc_(r.name) + '</a> · ' + esc_(dayLabel_(new Date(r.start))) + (r.flags ? ' · ⚑ ' + esc_(r.flags) : '') + '</li>'; }) +
+    '<h3>Confirmed but not yet verified by call</h3>' + li(unverified, function (r) { return '<li><a href="' + adminLink_(r.id) + '">' + esc_(r.name) + '</a> · ' + esc_(dayLabel_(new Date(r.start))) + ' · ' + esc_(r.phone) + '</li>'; }) +
+    (unconfirmedEmails ? '<p style="color:#62706b">' + unconfirmedEmails + ' request(s) expired because the email was never confirmed.</p>' : '') +
+    '<p><a href="' + (prop('ADMIN_URL') || ScriptApp.getService().getUrl()) + '?page=list">All upcoming bookings</a></p>';
+  mail_(owner(), 'Today: ' + today.length + ' on the calendar · ' + waiting.length + ' waiting', emailShell_('Good morning, David.', body, false));
+}
+
+// ---------------------------------------------------------------- contacts + HubSpot (feature-flagged)
+function syncContact_(o) {
+  if (on('FEATURE_CONTACTS') && typeof People !== 'undefined') {
+    try {
+      var found = People.People.searchContacts({ query: o.email, readMask: 'emailAddresses' });
+      if (!found.results || !found.results.length) {
+        People.People.createContact({
+          names: [{ givenName: o.name }], emailAddresses: [{ value: o.email }],
+          phoneNumbers: o.phone ? [{ value: o.phone }] : [], organizations: o.org ? [{ name: o.org }] : [],
+          biographies: [{ value: 'GRTC booking ' + o.id }]
+        });
+      }
+    } catch (e) { console.warn('contacts sync failed', e); }
+  }
+  var token = prop('HUBSPOT_TOKEN');
+  if (on('FEATURE_HUBSPOT') && token) {
+    var parts = o.name.split(' '), props = { email: o.email, firstname: parts[0], lastname: parts.slice(1).join(' '), phone: o.phone || '', company: o.org || '' };
+    var hdr = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+    var r = UrlFetchApp.fetch('https://api.hubapi.com/crm/v3/objects/contacts/' + encodeURIComponent(o.email) + '?idProperty=email', { method: 'patch', headers: hdr, payload: JSON.stringify({ properties: props }), muteHttpExceptions: true });
+    if (r.getResponseCode() === 404) UrlFetchApp.fetch('https://api.hubapi.com/crm/v3/objects/contacts', { method: 'post', headers: hdr, payload: JSON.stringify({ properties: props }), muteHttpExceptions: true });
+  }
+}
+
+// ---------------------------------------------------------------- simple pages
+function page_(title, html) {
+  var logo = prop('SITE_URL') + '/assets/logo-mark.png';
+  return HtmlService.createHtmlOutput(
+    '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc_(title) + ' · GRTC</title>' +
+    '<body style="margin:0;background:#f8f7f3;font:16px/1.6 Inter,-apple-system,Segoe UI,sans-serif;color:#182521;display:grid;place-items:center;min-height:100vh;padding:24px">' +
+    '<main style="max-width:480px;background:#fff;border:1px solid rgba(24,37,33,.1);border-radius:20px;padding:32px;text-align:center">' +
+    '<img src="' + logo + '" alt="GRTC" width="44" style="display:block;margin:0 auto 12px"><h1 style="font-size:24px;letter-spacing:-.02em;margin:0 0 10px">' + esc_(title) + '</h1>' +
+    '<p style="margin:0 0 18px;color:#4d5c55">' + html + '</p><a href="' + esc_(prop('SITE_URL')) + '" style="color:#1c4536;font-weight:600">Back to GRTC</a></main></body>'
+  ).setTitle(title + ' · GRTC');
+}
+
+function include(name) { return HtmlService.createHtmlOutputFromFile(name).getContent(); }
