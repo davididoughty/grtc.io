@@ -19,7 +19,7 @@
   dt { font: 600 11px/1.6 ui-monospace, monospace; letter-spacing: .08em; color: var(--muted); }
   dd { margin: 0; }
   label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
-  input[type=text], input[type=email], input[type=number], input[type=datetime-local], select, textarea { font: inherit; padding: 10px 12px; border: 1px solid #bec9c1; border-radius: 12px; }
+  input[type=text], input[type=email], input[type=number], input[type=datetime-local], input[type=date], select, textarea { font: inherit; padding: 10px 12px; border: 1px solid #bec9c1; border-radius: 12px; }
   .row { display: flex; flex-wrap: wrap; gap: 8px; }
   button, .btn { font: 600 15px Inter, sans-serif; min-height: 48px; padding: 0 20px; border-radius: 999px; border: 1px solid var(--forest); background: var(--forest); color: #fff; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
   button.alt, .btn.alt { background: #fff; color: var(--forest); border-color: var(--line); }
@@ -58,6 +58,14 @@
   <? } ?>
   <? if (!list.length) { ?><p class="sub">Nothing upcoming.</p><? } ?>
   </div>
+  <details class="card" style="margin-top:12px">
+    <summary style="cursor:pointer;font-weight:600">Out for a day? Reschedule everyone</summary>
+    <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+      <label>Day<input type="date" id="cd"></label>
+      <label>Message to customers (optional)<input type="text" id="cn" maxlength="300" placeholder="Something came up on our side…"></label>
+      <button class="gold" onclick="clearDay()">Move everyone and block the day</button>
+    </div>
+  </details>
   <p class="sub" style="margin-top:16px"><button class="alt" onclick="clearTests()">Clear test bookings (+test emails)</button></p>
   <div id="msg" role="status" aria-live="polite"></div>
   <script>
@@ -67,6 +75,12 @@
       out('Booking…');
       google.script.run.withSuccessHandler(function (r) { out(r.msg); setTimeout(function () { location.reload(); }, 1500); }).withFailureHandler(function (e) { out('Error: ' + e.message); })
         .adminBookAnything({ type: v('bt'), start: v('bs') ? new Date(v('bs')).toISOString() : '', minutes: v('bm'), name: v('bn'), email: v('be'), phone: v('bp'), address: v('ba'), fee: v('bf'), notes: v('bo'), invite: document.getElementById('bi').checked });
+    }
+    function clearDay() {
+      var d = document.getElementById('cd').value; if (!d) { out('Pick a day first.'); return; }
+      if (!confirm('Move every booking on ' + d + ' and email those customers?')) return;
+      out('Working…');
+      google.script.run.withSuccessHandler(function (r) { out(r.msg); }).withFailureHandler(function (e) { out('Error: ' + e.message); }).adminClearDay(d, document.getElementById('cn').value);
     }
     function clearTests() { out('Clearing…'); google.script.run.withSuccessHandler(function (r) { out(r.msg); }).withFailureHandler(function (e) { out('Error: ' + e.message); }).adminClearTests(); }
   </script>

@@ -10,7 +10,17 @@ function mail_(to, subject, html, ics) {
   var opts = { htmlBody: html, name: 'David at GRTC', replyTo: prop('REPLY_TO') };
   if (prop('FROM_ALIAS')) opts.from = prop('FROM_ALIAS');
   if (ics) opts.attachments = [Utilities.newBlob(ics, 'text/calendar', 'grtc-tech-check.ics')];
-  GmailApp.sendEmail(to, subject, 'Please view this email in an HTML-capable mail app.', opts);
+  GmailApp.sendEmail(to, subject, htmlToText_(html), opts);
+}
+
+// Real plain-text version of each email (helps deliverability and screen readers).
+function htmlToText_(html) {
+  return String(html)
+    .replace(/<style[\s\S]*?<\/style>/gi, '')
+    .replace(/<a [^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, function (m, href, label) { label = label.replace(/<[^>]+>/g, '').trim(); href = href.replace(/&amp;/g, '&'); return /^(mailto|tel|sms):/.test(href) || !label ? label + ' (' + href.replace(/^(mailto|tel|sms):/, '') + ')' : label + ': ' + href; })
+    .replace(/<(br|\/p|\/h1|\/h2|\/tr|\/li|\/div)[^>]*>/gi, '\n').replace(/<li[^>]*>/gi, '• ').replace(/<td[^>]*>/gi, ' ')
+    .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"')
+    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n\s*\n+/g, '\n\n').trim();
 }
 
 function btn_(label, href, primary) {
@@ -86,8 +96,8 @@ function sendBooked_(o) {
   mail_(o.email, 'You\'re booked: ' + dayLabel_(new Date(o.start)) + ' at ' + timeLabel_(new Date(o.start)), emailShell_('You\'re booked, ' + first_(o.name) + '.',
     p_(isVideo ? 'Your video visit is confirmed. Join from any device; no account needed.' : 'Your phone call is confirmed. David will call you at ' + esc_(o.phone) + '.') +
     passCard_(o, 'CONFIRMED') + (isVideo && o.meetUrl ? btn_('Join Google Meet', o.meetUrl) : '') +
-    btn_('Need to reschedule? Text us', textLink_(), false) + techCard_() +
-    small_('One free assessment per business or household every 6 months. A phone call, video visit or in-person site walk each counts as an assessment.'), true), ics_(o));
+    btn_('Reschedule or cancel', manageLink_(o), false) + techCard_() +
+    small_(esc_(prop('CANCEL_POLICY')) + ' One free assessment per business or household every 6 months. A phone call, video visit or in-person site walk each counts as an assessment.'), true), ics_(o));
 }
 
 function sendConfirmed_(o, opt) {
@@ -102,8 +112,8 @@ function sendConfirmed_(o, opt) {
     kv_([['ACCESS', esc_([o.equipLoc, o.equipAccess].filter(String).join(' · '))], ['TRAVEL FEE', feeRow], ['PAYMENT', payChips_()]]) +
     '<p style="margin:16px 0 8px;font-size:12px;font-weight:700;letter-spacing:.14em;color:' + BRAND.goldText + '">TO MAKE THE MOST OF A QUICK VISIT</p>' +
     '<ul style="margin:0 0 12px;padding-left:18px;font-size:14px;line-height:1.6"><li>Know where your modem and router are.</li><li>Have your internet provider\'s name handy (and the account holder, if that\'s someone else).</li><li>Have the person who usually handles your technology there, or reachable by phone.</li></ul>' +
-    btn_('Text to reschedule', textLink_()) + btn_('Switch to a free video visit', prop('BOOK_URL') + '?type=video', false) + techCard_() +
-    small_('Free to cancel or reschedule up to 24 hours before. [CANCELLATION POLICY · TO CONFIRM]')), ics_(o));
+    btn_('Reschedule or cancel', manageLink_(o)) + btn_('Text David', textLink_(), false) + techCard_() +
+    small_(esc_(prop('CANCEL_POLICY')))), ics_(o));
 }
 
 function sendOptions_(o, options, note, auto) {
@@ -141,7 +151,14 @@ function sendWrapUp_(o, lines) {
     (fee ? kv_([['TRAVEL FEE', '$' + esc_(fee) + ' · as agreed'], ['PAYMENT', payChips_()]]) : '') +
     p_('Want help putting any of this in place? Just reply to this email and we\'ll set up next steps.') +
     btn_('Reply to David', 'mailto:' + prop('REPLY_TO') + '?subject=' + encodeURIComponent('Next steps · ' + o.id)) + techCard_() +
+    p_('If today was helpful, a quick Google review would mean a lot. It\'s how neighbors find us.') + btn_('Leave a review', prop('REVIEW_URL'), false) +
     small_('Need it in writing? A full written assessment is available as a paid service. Just ask.')));
+}
+
+function sendDayCleared_(o, note) {
+  mail_(o.email, 'We need to move your ' + (o.type === 'call' ? 'call' : 'video visit'), emailShell_('Sorry, ' + first_(o.name) + '. We need to move your time.',
+    p_((note ? esc_(note) + ' ' : 'Something came up on our side, and David can\'t make ' + esc_(dayLabel_(new Date(o.start)) + ' at ' + timeLabel_(new Date(o.start))) + '. ') + 'Your booking has been released. Pick any open time and it\'s confirmed instantly.') +
+    btn_('Pick a new time', prop('BOOK_URL') + '?type=' + o.type) + btn_('Text David', textLink_(), false) + techCard_()));
 }
 
 function sendReminder_(o, hours) {
@@ -151,7 +168,7 @@ function sendReminder_(o, hours) {
   if (unverified) body += p_('<b>One quick thing:</b> we still need a short call to confirm details before your visit. Please reply or text us with a good time.');
   if (hours === 24 && o.type === 'site') body += p_('Gate code, parking or a side door? Just reply to this email.');
   if (o.type === 'video' && o.meetUrl) body += btn_('Join Google Meet', o.meetUrl);
-  body += btn_('Need to reschedule? Text us', textLink_(), false) + techCard_();
+  body += (hours === 24 ? btn_('Reschedule or cancel', manageLink_(o), false) : btn_('Text David', textLink_(), false)) + techCard_();
   var subj = hours === 24 ? 'Tomorrow: your GRTC Tech Check' : 'Today: your GRTC Tech Check';
   mail_(o.email, subj, emailShell_(title, body));
 }
