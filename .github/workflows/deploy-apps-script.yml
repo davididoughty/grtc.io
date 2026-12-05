@@ -1,0 +1,35 @@
+# Pushes apps-script/ to the GRTC Booking Apps Script project and moves BOTH web-app
+# deployments (public + admin) to the new version. URLs never change.
+# Secrets (repo Settings → Secrets → Actions): CLASPRC_JSON, PUBLIC_DEPLOYMENT_ID, ADMIN_DEPLOYMENT_ID
+name: Deploy booking backend
+on:
+  push:
+    branches: [main]
+    paths: ['apps-script/**', '.clasp.json']
+  workflow_dispatch:
+concurrency: apps-script-deploy
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    if: ${{ vars.CLASP_READY == 'true' }}   # flip this repo variable on once the three secrets are saved
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm i -g @google/clasp@3.4.1
+      - name: Credentials
+        run: echo '${{ secrets.CLASPRC_JSON }}' > ~/.clasprc.json
+      - name: Push code
+        run: clasp push --force
+      - name: Create version
+        id: ver
+        run: |
+          OUT=$(clasp create-version "GitHub ${GITHUB_SHA::7}")
+          echo "$OUT"
+          echo "n=$(echo "$OUT" | grep -oE '[0-9]+' | tail -1)" >> "$GITHUB_OUTPUT"
+      - name: Move both deployments to the new version
+        run: |
+          clasp update-deployment "${{ secrets.PUBLIC_DEPLOYMENT_ID }}" -V "${{ steps.ver.outputs.n }}" -d "PUBLIC (booking page)"
+          clasp update-deployment "${{ secrets.ADMIN_DEPLOYMENT_ID }}" -V "${{ steps.ver.outputs.n }}" -d "ADMIN (only me)"
+      - name: Smoke test the public link
+        run: curl -fsSL "https://script.google.com/macros/s/${{ secrets.PUBLIC_DEPLOYMENT_ID }}/exec?action=ping" | grep -q '"ok":true'

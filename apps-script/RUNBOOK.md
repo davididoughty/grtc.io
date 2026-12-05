@@ -125,3 +125,17 @@ Use plus-addresses: `david+test1@goldenratiotechnicalcollective.com`, `david+tes
 | 2026-12-05 | Traffic re-check 2 h and 1 h before; leave-by rounded down to 5 min; alert if 5+ min earlier. |
 | 2026-12-05 | Owner override (Book anything) instead of loosening rules for edge cases. |
 | 2026-12-05 | Customer self-service up to 24 h before; inside 24 h → call/text. |
+
+## 10. Automatic deploys (GitHub → Apps Script)
+
+`.github/workflows/deploy-apps-script.yml` pushes `apps-script/` to the script and moves **both** deployments to the new version whenever `main` changes there, then pings the public link. It stays off until you finish this one-time setup:
+
+1. On a computer with Node.js: run `npx @google/clasp@3 login` and approve as david@goldenratiotechnicalcollective.com. This creates `.clasprc.json` in your home folder.
+2. GitHub → grtc.io → Settings → Secrets and variables → Actions → **New repository secret**:
+   - `CLASPRC_JSON` = the full contents of `.clasprc.json` (a sign-in token: never commit it or paste it anywhere else)
+   - `PUBLIC_DEPLOYMENT_ID` = the ID in `PUBLIC_URL` (between `/s/` and `/exec`)
+   - `ADMIN_DEPLOYMENT_ID` = the ID in `ADMIN_URL`
+3. Same page → **Variables** tab → New variable `CLASP_READY` = `true`.
+4. Actions tab → *Deploy booking backend* → **Run workflow** once to test.
+
+To revoke later: myaccount.google.com → Security → Third-party connections → clasp → Remove access.
