@@ -107,7 +107,7 @@ var COLS = ['id', 'token', 'createdAt', 'updatedAt', 'status', 'type', 'start', 
   'approverContact', 'approverOnSite', 'returning', 'address', 'unit', 'locationName', 'verifiedAddress',
   'driveMin', 'zone', 'fee', 'feeAgreedAt', 'parking', 'equipLoc', 'equipAccess', 'isp', 'accountHolder',
   'notes', 'topics', 'newOwner', 'callFirst', 'flags', 'holdEnd', 'eventId', 'callEventId', 'customerNote',
-  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp'];
+  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp', 'leaveBy', 'travelCheck2', 'travelCheck1'];
 
 var SHEET_CACHE_ = null;
 function sheet_() {
@@ -128,7 +128,9 @@ function rows_() {
 function find_(id) { return rows_().filter(function (r) { return r.id === id; })[0] || null; }
 function insert_(o) {
   o.createdAt = o.updatedAt = new Date();
-  sheet_().appendRow(COLS.map(function (c) { return o[c] === undefined ? '' : o[c]; }));
+  var sh = sheet_();
+  sh.appendRow(COLS.map(function (c) { return o[c] === undefined ? '' : o[c]; }));
+  o._row = sh.getLastRow();
   return o;
 }
 function save_(o, changes) {
@@ -627,19 +629,61 @@ function addAttendee_(ev, email) {
 // Two private, busy events around each in-person visit: the drive there (Google Maps estimate for that
 // arrival time, plus a parking/walk-in buffer) and the drive back. No guests, so customers never see them,
 // and because they are busy they stop video/phone bookings landing while David is on the road.
+function floor5_(d) { var x = new Date(d); x.setSeconds(0, 0); x.setMinutes(x.getMinutes() - x.getMinutes() % 5); return x; }
+function ceil5_(d) { var x = new Date(d); x.setSeconds(0, 0); var m = x.getMinutes() % 5; if (m) x.setMinutes(x.getMinutes() + 5 - m); return x; }
+// Where David drives from: the previous in-person visit that day, else the base address.
+function travelOrigin_(o) {
+  var start = new Date(o.start), d0 = dayStart_(start).getTime(), prev = null;
+  try {
+    rows_().forEach(function (r) {
+      if (r.id === o.id || r.type !== 'site' || ['CONFIRMED', 'VERIFIED'].indexOf(r.status) < 0 || !r.end) return;
+      var e = new Date(r.end);
+      if (dayStart_(e).getTime() === d0 && e <= start && (!prev || e > new Date(prev.end))) prev = r;
+    });
+  } catch (e) { }
+  return prev ? prev.verifiedAddress : prop('BASE_ADDRESS');
+}
+// Drive minutes using Google's traffic model for the expected departure time (or now, if that has passed).
 function travelMinutes_(o) {
   var mins = Number(o.driveMin) || num('TRAVEL_DEFAULT_MIN');
   try {
-    var arrive = new Date(o.start);
-    if (arrive > new Date()) {
-      var d = Maps.newDirectionFinder().setOrigin(prop('BASE_ADDRESS')).setDestination(o.verifiedAddress)
-        .setMode(Maps.DirectionFinder.Mode.DRIVING).setArrive(arrive).getDirections();
+    var start = new Date(o.start), now = new Date();
+    if (start > now) {
+      var depart = new Date(start.getTime() - (mins + num('TRAVEL_PAD_MIN')) * 60000);
+      if (depart < now) depart = now;
+      var d = Maps.newDirectionFinder().setOrigin(travelOrigin_(o)).setDestination(o.verifiedAddress)
+        .setMode(Maps.DirectionFinder.Mode.DRIVING).setDepart(depart).getDirections();
       var leg = d.routes && d.routes.length ? d.routes[0].legs[0] : null;
       if (leg) mins = Math.round(((leg.duration_in_traffic || leg.duration).value) / 60);
     }
   } catch (e) { console.warn('travel estimate failed, using saved drive time', e); }
   return mins;
 }
+function leaveByFor_(o, drive) { return floor5_(new Date(new Date(o.start).getTime() - (drive + num('TRAVEL_PAD_MIN')) * 60000)); }
+
+// Re-check the drive 2 h and 1 h before the visit; move David's private "Leave by" block if it changed.
+function recheckTravel_(o, which) {
+  var drive = travelMinutes_(o), leave = leaveByFor_(o, drive), start = new Date(o.start);
+  var old = o.leaveBy ? new Date(o.leaveBy) : null, changes = {};
+  changes[which] = new Date();
+  if (!old || +old !== +leave) {
+    changes.leaveBy = leave;
+    try {
+      cal_().getEvents(new Date(start.getTime() - 6 * 3600000), start, { search: o.id }).forEach(function (ev) {
+        if (!/^🚗 Leave by/.test(ev.getTitle()) || ev.getTitle().indexOf(o.id) < 0) return;
+        ev.setTime(leave, start);
+        ev.setTitle(ev.getTitle().replace(/^🚗 Leave by [^·]+·/, '🚗 Leave by ' + timeLabel_(leave) + ' ·'));
+        ev.setDescription(String(ev.getDescription()).replace(/LEAVE BY .*$/m, 'LEAVE BY    ' + timeLabel_(leave) + ' (rechecked ' + fmt(new Date(), 'h:mm a') + ', ' + drive + ' min drive)'));
+      });
+    } catch (e) { console.warn('recheckTravel_', e); }
+    if (old && (old - leave) / 60000 >= 5) {
+      mail_(owner(), 'Leave earlier: ' + timeLabel_(leave) + ' for ' + o.name, emailShell_('Leave by ' + timeLabel_(leave) + '.',
+        '<p>Traffic to ' + esc_(o.verifiedAddress) + ' now looks like about ' + drive + ' minutes. Your private "Leave by" moved from ' + esc_(timeLabel_(old)) + ' to <b>' + esc_(timeLabel_(leave)) + '</b> for the ' + esc_(timeLabel_(start)) + ' visit.</p><p><a href="' + adminLink_(o.id) + '">Visit page</a></p>', false));
+    }
+  }
+  save_(o, changes);
+}
+
 function removeTravel_(o) {
   if (!o || !o.id) return;
   var from = new Date(Date.now() - 2 * 86400000), to = new Date(Date.now() + (num('HORIZON_DAYS') + 30) * 86400000);
@@ -657,7 +701,7 @@ function syncTravel_(o) {
     var start = new Date(o.start), end = o.end ? new Date(o.end) : siteEnd_(start);
     var drive = travelMinutes_(o), pad = num('TRAVEL_PAD_MIN');
     var wrap = num('SITE_WRAP_MIN'), wrapEnd = new Date(end.getTime() + wrap * 60000);
-    var leave = new Date(start.getTime() - (drive + pad) * 60000), back = new Date(wrapEnd.getTime() + drive * 60000);
+    var leave = leaveByFor_(o, drive), back = ceil5_(new Date(wrapEnd.getTime() + drive * 60000));
     var town = (String(o.verifiedAddress).split(',')[1] || '').trim();
     var tentative = o.status === 'CONFIRMED' || o.status === 'VERIFIED' ? '' : ' (hold)';
     var info = 'Auto travel block for ' + o.name + ' · ' + o.id + '\nAppointment ' + timeLabel_(start) + ' at ' + o.verifiedAddress + (o.unit ? ', ' + o.unit : '') +
@@ -673,6 +717,7 @@ function syncTravel_(o) {
       try { ev.removeAllReminders(); } catch (e) { }
     });
     try { go.addPopupReminder(15); } catch (e) { }
+    try { save_(o, { leaveBy: leave }); } catch (e) { }
   } catch (e) { console.warn('syncTravel_', e); }
 }
 
@@ -765,6 +810,8 @@ function tick() {
         mail_(owner(), 'Hold expired · ' + o.name, emailShell_('A request expired', '<p>' + esc_(o.name) + '\'s request for ' + esc_(dayLabel_(start)) + ' wasn\'t answered in time. They\'ve been sent other options. You can still courtesy-confirm it from the <a href="' + adminLink_(o.id) + '">approval page</a> if the time is free.</p>', false));
       } else if (['CONFIRMED', 'VERIFIED', 'BOOKED'].indexOf(o.status) > -1 && start && start > now) {
         var h = (start - now) / 3600000;
+        if (o.type === 'site' && !o.travelCheck2 && h <= 2.1 && h > 1.1) recheckTravel_(o, 'travelCheck2');
+        else if (o.type === 'site' && !o.travelCheck1 && h <= 1.1 && h > 0.25) recheckTravel_(o, 'travelCheck1');
         if (!o.remind24 && h <= 24 && h > 3) { sendReminder_(o, 24); save_(o, { remind24: now }); }
         else if (!o.remind2 && h <= 2.25 && h > 0) { sendReminder_(o, 2); save_(o, { remind2: now }); }
       } else if (['CONFIRMED', 'VERIFIED', 'BOOKED'].indexOf(o.status) > -1 && start && now - start > 3 * 3600000) {
