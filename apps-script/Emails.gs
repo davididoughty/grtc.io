@@ -148,7 +148,7 @@ function sendWrapUp_(o, lines) {
   mail_(o.email, 'Your visit recap from GRTC', emailShell_('Thanks for having me, ' + first_(o.name) + '.',
     p_('Here\'s a quick recap of today\'s walk-through' + (o.org ? ' at ' + esc_(o.org) : '') + '.') +
     '<ul style="margin:0 0 14px;padding-left:18px;font-size:15px;line-height:1.7">' + lines.map(function (l) { return '<li>' + esc_(l) + '</li>'; }).join('') + '</ul>' +
-    (fee ? kv_([['TRAVEL FEE', '$' + esc_(fee) + ' · as agreed'], ['PAYMENT', payChips_()]]) : '') +
+    (fee || Number(o.priorityFee) || Number(o.returnFee) ? kv_([['TRAVEL FEE', fee ? '$' + esc_(fee) + ' · as agreed' : ''], ['PRIORITY', Number(o.priorityFee) ? '$' + esc_(o.priorityFee) + ' · short-notice visit, as agreed' : ''], ['RETURN TRAVEL', Number(o.returnFee) ? '$' + esc_(o.returnFee) + ' · after-hours return, same as travel to your site' : ''], ['PAYMENT', payChips_()]]) : '') +
     p_('Want help putting any of this in place? Just reply to this email and we\'ll set up next steps.') +
     btn_('Reply to David', 'mailto:' + prop('REPLY_TO') + '?subject=' + encodeURIComponent('Next steps · ' + o.id)) + techCard_() +
     p_('If today was helpful, a quick Google review would mean a lot. It\'s how neighbors find us.') + btn_('Leave a review', prop('REVIEW_URL'), false) +
