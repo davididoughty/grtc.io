@@ -27,11 +27,13 @@
   };
   var PRIVACY = 'Your information is used only by GRTC to schedule and complete your service. We never sell or share it. GRTC may send you occasional offers; every offer email includes a way to opt out.';
   var ELIG = 'One free assessment per business or household every 6 months. A phone call, video visit or in-person site walk each counts as an assessment. New owners of a location are always welcome. Repairs and setup are quoted first.';
+  var WELCOME = '<p class="bk-welcome"><b>New to GRTC?</b> Your first Tech Check is on us. <b>Returning?</b> You get another free one every six months, or book a paid visit any time.</p>';
+  var PRI_FEE = Number(C.priorityFee || 75);
 
   var params = new URLSearchParams(location.search);
   var S = {
     step: 'type', type: params.get('plan') === 'assessment' ? 'site' : (TYPES[params.get('type')] && params.get('type') !== 'assess' ? params.get('type') : ''), plan: params.get('plan') === 'assessment' ? 'assessment' : '', t0: Date.now(),
-    address: '', unit: '', zone: null, zoneErr: '', seen: '', newOwner: false, feeAgreed: false,
+    address: '', unit: '', zone: null, zoneErr: '', seen: '', newOwner: false, feeAgreed: false, priAgreed: false, elig: null, eligFor: '',
     days: null, dayIdx: 0, slotsErr: '', start: '', prefs: [],
     name: '', email: '', phone: '', contactPref: 'Text', orgType: 'A business', org: '', returning: 'First time', role: 'Owner',
     approverSelf: 'Yes', approverName: '', approverRole: '', approverContact: '', approverOnSite: 'Not sure',
@@ -83,11 +85,18 @@
     for (var i = 0; i < S.days.length; i++) for (var j = 0; j < S.days[i].slots.length; j++) if (S.days[i].slots[j].start === S.start) return { day: S.days[i], slot: S.days[i].slots[j] };
     return null;
   }
+  function chosenStarts() { return isSite() && S.zone && S.zone.fee ? S.prefs : (S.start ? [S.start] : []); }
+  function slotByStart(iso) { for (var i = 0; i < (S.days || []).length; i++) for (var j = 0; j < S.days[i].slots.length; j++) if (S.days[i].slots[j].start === iso) return S.days[i].slots[j]; return null; }
+  function anyPriority() { return chosenStarts().some(function (iso) { var x = slotByStart(iso); return x && x.priority; }); }
+  function nextRegular() {
+    for (var i = 0; i < (S.days || []).length; i++) for (var j = 0; j < S.days[i].slots.length; j++) if (!S.days[i].slots[j].priority) return { iso: S.days[i].slots[j].start, label: S.days[i].label + ' · ' + S.days[i].slots[j].label, day: i };
+    return null;
+  }
   function whenText() { var x = selectedSlot(); return x ? x.day.label + ' · ' + x.slot.label : 'Choose a time'; }
 
   // ------------------------------------------------------------ steps
   function viewType() {
-    return '<div class="bk-card"><h2>How would you like to meet?</h2><p>The first three are free, with no obligation. Want a deeper look? Book the $300 Architect Checkup.</p><div class="bk-opts">' +
+    return '<div class="bk-card"><h2>How would you like to meet?</h2><p>The first three are free, with no obligation. Want a deeper look? Book the $300 Architect Checkup.</p>' + WELCOME + '<div class="bk-opts">' +
       Object.keys(TYPES).map(function (k) {
         var t = TYPES[k];
         return '<button type="button" class="bk-opt" data-type="' + k + '" aria-pressed="' + (typeKey() === k) + '"><span class="ic">' + t.icon + '</span><span><strong>' + t.title + '</strong><small>' + t.desc + '</small><em>' + t.meta + '</em></span></button>';
@@ -134,30 +143,46 @@
     if (!S.days) return h + '<p class="bk-loading">Checking David\'s calendar…</p></div>';
     var d = S.days[S.dayIdx];
     h += '<div class="bk-days" role="group" aria-label="Day">' + S.days.map(function (x, i) {
-      var sub = x.slots.length ? (x.slots.some(function (s) { return s.callFirst; }) ? 'CALL FIRST' : x.slots.length + ' OPEN') : (x.note === 'weekend' ? 'VIDEO/PHONE' : x.note === 'soon' ? 'BY PHONE' : 'FULL');
+      var sub = x.slots.length ? (x.slots.every(function (s) { return s.priority; }) ? 'PRIORITY*' : x.slots.some(function (s) { return s.callFirst; }) ? 'CALL FIRST' : x.slots.length + ' OPEN') : (x.note === 'weekend' ? 'VIDEO/PHONE' : x.note === 'soon' ? 'BY PHONE' : 'FULL');
       return '<button type="button" class="bk-day" data-day="' + i + '" aria-pressed="' + (i === S.dayIdx) + '"><b>' + esc(x.dow) + '</b><strong>' + esc(x.num) + '</strong><small>' + sub + '</small></button>';
     }).join('') + '</div>';
     if (d.slots.length) {
       h += '<div class="bk-slots" role="group" aria-label="Time">' + d.slots.map(function (s) {
         var on = isSite() && S.zone && S.zone.fee ? S.prefs.indexOf(s.start) > -1 : S.start === s.start;
-        return '<button type="button" class="bk-slot" data-slot="' + esc(s.start) + '" aria-pressed="' + on + '">' + esc(s.label) + '</button>';
+        return '<button type="button" class="bk-slot' + (s.priority ? ' bk-pri' : '') + '" data-slot="' + esc(s.start) + '" aria-pressed="' + on + '"' + (s.priority ? ' aria-describedby="bk-pri-key"' : '') + '>' + esc(s.label) + (s.priority ? '<small>Priority*</small>' : '') + '</button>';
       }).join('') + '</div>';
+      if (d.slots.some(function (s) { return s.priority; })) h += '<p class="bk-legend" id="bk-pri-key">*Priority: a short-notice visit that David confirms. <a href="../pricing.html#scheduling">See how it works</a></p>';
     } else if (isSite() && d.note === 'weekend') {
       h += '<p class="bk-note">In-person visits run on weekdays. Weekends are open for video and phone visits.</p>';
     } else if (isSite() && d.note === 'soon') {
-      h += '<p class="bk-note">In-person visits need 48 hours\' notice online. Need someone sooner? Call or text and we\'ll see what we can do: a priority visit (under 24 hours) has a $75 scheduling fee, confirmed in writing first.</p>' + contactButtons(false);
+      h += '<p class="bk-note">No in-person times are left this soon. Need someone today? Call or text and we\'ll see what we can do.</p>' + contactButtons(false);
     } else {
       h += '<p class="bk-note">This day is full. Try another day.</p>';
     }
+    if (anyPriority()) {
+      var nr = nextRegular();
+      h += '<div class="bk-result bk-warm"><div class="bk-fee"><strong>Priority visit</strong><strong>+$' + PRI_FEE + '</strong></div>' +
+        '<span>A short-notice visit, inside our usual 48 hours. David confirms by phone, and the fee is paid at the visit. The Tech Check itself stays the same.</span>' +
+        (nr ? '<span>Prefer the next regular opening? <b>' + esc(nr.label) + '</b></span><div class="bk-actions"><button type="button" class="btn alt" data-act="regular">Switch to ' + esc(nr.label) + '</button></div>' : '') +
+        '<label class="bk-check"><input type="checkbox" data-act="pri"' + (S.priAgreed ? ' checked' : '') + '>I agree to the $' + PRI_FEE + ' priority fee for this visit.</label></div>';
+    }
     var sel = selectedSlot();
-    if (sel && sel.slot.callFirst) h += '<p class="bk-note">This visit is less than 60 hours away, so David will give you a quick call to confirm it, so we don\'t miss you.</p>';
+    if (sel && sel.slot.callFirst && !sel.slot.priority) h += '<p class="bk-note">This visit is less than 60 hours away, so David will give you a quick call to confirm it, so we don\'t miss you.</p>';
     return h + '</div>';
   }
+
+  function eligCard() {
+    if (!(S.elig === 'returning' && !S.plan && !S.newOwner)) return '';
+    return '<div class="bk-result bk-warm" role="status"><strong>Welcome back! It looks like we may have connected before.</strong>' +
+        '<span>Let\'s find the best way to help. Book the $300 Architect Checkup now, or call or text David and he\'ll set up the right visit for you. We\'ve also sent a short note to your inbox with your options.</span>' +
+        '<div class="bk-actions"><button type="button" class="btn" data-act="toCheckup">Book the Architect Checkup</button></div>' + contactButtons(false) +
+        '<p class="bk-fine">Booking for a different business, or new to this location? <button type="button" class="bk-link" data-act="eligNew">Continue here</button></p></div>';
+    }
 
   function viewAbout() {
     var h = '<div class="bk-card"><h2>About you</h2><p>So David knows who he\'s meeting and how to reach you.</p><div class="bk-grid">' +
       field('Your name', 'name', { ac: 'name', req: true, max: 80 }) + field('Email', 'email', { type: 'email', ac: 'email', req: true }) +
-      field('Mobile' + (S.type === 'video' ? ' (optional)' : ''), 'phone', { type: 'tel', ac: 'tel', req: S.type !== 'video', max: 30 }) + '</div>' +
+      field('Mobile' + (S.type === 'video' ? ' (optional)' : ''), 'phone', { type: 'tel', ac: 'tel', req: S.type !== 'video', max: 30 }) + '</div>' + eligCard() +
       chips('Best way to reach you', 'contactPref', ['Call', 'Text', 'Email']) +
       chips('This visit is for', 'orgType', ['A business', 'A home']) +
       (S.orgType === 'A business' ? field('Business or organization name', 'org', { ac: 'organization', max: 100 }) : '') +
@@ -194,6 +219,7 @@
       rows.push(['WHERE', '✓ ' + S.zone.formatted + (S.unit ? ', ' + S.unit : '')]);
       if (S.equipLoc) rows.push(['ACCESS', [S.equipLoc, S.equipAccess].filter(Boolean).join(' · ')]);
       rows.push(['TRAVEL FEE', S.zone.fee ? '$' + S.zone.fee + ' · agreed' : 'None · home area']);
+      if (anyPriority()) rows.push(['PRIORITY', 'Short-notice visit · +$' + PRI_FEE + ' · agreed']);
     }
     if (S.topics.length) rows.push(['LOOKING AT', S.topics.join(', ')]);
     rows.push(['CONTACT', [S.name, S.org, S.phone, S.email].filter(Boolean).join(' · ')]);
@@ -227,7 +253,7 @@
         (r.meet ? '<div class="bk-actions"><a class="btn" href="' + esc(r.meet) + '" target="_blank" rel="noopener">Join Google Meet</a></div>' : '') + tech() + '</div>';
     }
     if (r.result === 'repeat') {
-      return '<div class="bk-card"><h2>Welcome back, ' + first + '. Great to see you again.</h2><p>Your complimentary Tech Check from the past 6 months still covers this window. We\'ve emailed ' + esc(r.email) + ' the date your next one opens, plus paid visit options you can book right away.</p><p>Have a special situation? Call or text David directly. He\'s glad to talk it through.</p>' + contactButtons(false) + tech() + '</div>';
+      return '<div class="bk-card"><h2>Welcome back, ' + first + '. Great to see you again.</h2><p>It looks like we may have connected before. We\'ve sent a short note to ' + esc(r.email) + ' with your options, including the $300 Architect Checkup you can book right away.</p><p>Have a special situation? Call or text David directly. He\'s glad to talk it through.</p>' + contactButtons(false) + tech() + '</div>';
     }
     return fallback();
   }
@@ -237,8 +263,8 @@
     switch (S.step) {
       case 'type': return !!S.type;
       case 'where': var z = S.zone; return !!(z && z.verified && (z.zone === 1 || ((z.zone === 2 || z.zone === 3) && S.feeAgreed)) && (!z.seenBefore || S.newOwner));
-      case 'time': return isSite() && S.zone && S.zone.fee ? S.prefs.length > 0 : !!S.start;
-      case 'about': return S.name.trim().length > 1 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(S.email) && (S.type === 'video' || S.phone.replace(/\D/g, '').length >= 10) && (S.approverSelf === 'Yes' || S.approverName.trim().length > 1);
+      case 'time': return (isSite() && S.zone && S.zone.fee ? S.prefs.length > 0 : !!S.start) && (!anyPriority() || S.priAgreed);
+      case 'about': return !(S.elig === 'returning' && !S.plan && !S.newOwner) && S.name.trim().length > 1 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(S.email) && (S.type === 'video' || S.phone.replace(/\D/g, '').length >= 10) && (S.approverSelf === 'Yes' || S.approverName.trim().length > 1);
       case 'site': return true;
       case 'review': return !S.busy;
     }
@@ -295,6 +321,7 @@
     slot_taken: 'That time was just taken. Please pick another.', address_unverified: 'We couldn\'t verify the address. Please check it.',
     plan_together: 'This address is best planned together. Please book a phone or video visit.', fee_not_agreed: 'Please agree to the travel fee to continue.',
     call_us: 'Please call or text us to book.', slow_down: 'Too many requests. Please try again later or call/text us.',
+    priority_not_agreed: 'Please agree to the priority fee, or pick a regular time.',
     verify_failed: 'We couldn\'t verify the form. Please refresh and try again.', phone_required: 'Please add a mobile number.', missing_fields: 'Please complete the required fields.'
   };
   function submit() {
@@ -304,7 +331,7 @@
     var ts = document.querySelector('[name="cf-turnstile-response"]');
     var body = {
       action: 'request', type: S.type, plan: S.plan, start: isSite() && S.prefs.length ? S.prefs[0] : S.start, prefs: S.prefs,
-      address: S.zone ? S.zone.formatted : '', unit: S.unit, feeAgreed: S.feeAgreed, newOwner: S.newOwner,
+      address: S.zone ? S.zone.formatted : '', unit: S.unit, feeAgreed: S.feeAgreed, priorityAgreed: anyPriority() && S.priAgreed, newOwner: S.newOwner,
       name: S.name, email: S.email, phone: S.phone, contactPref: S.contactPref, orgType: S.orgType, org: S.orgType === 'A business' ? S.org : '',
       role: S.role, approverSelf: S.approverSelf === 'Yes', approverName: S.approverName, approverRole: S.approverRole, approverContact: S.approverContact,
       approverOnSite: S.approverOnSite, returning: S.returning, locationName: S.locationName, parking: S.parking, equipLoc: S.equipLoc,
@@ -340,7 +367,7 @@
     if (t.dataset.seen) { S.seen = t.dataset.seen; render(); return; }
     if (t.dataset.day) { S.dayIdx = Number(t.dataset.day); render(); return; }
     if (t.dataset.slot) {
-      var v = t.dataset.slot;
+      var v = t.dataset.slot; S.priAgreed = false;
       if (isSite() && S.zone && S.zone.fee) {
         var i = S.prefs.indexOf(v);
         if (i > -1) S.prefs.splice(i, 1); else if (S.prefs.length < 2) S.prefs.push(v); else S.prefs = [S.prefs[1], v];
@@ -357,6 +384,10 @@
     switch (t.dataset.act) {
       case 'checkAddress': checkAddress(); break;
       case 'fee': S.feeAgreed = t.checked; refreshBar(); break;
+      case 'pri': S.priAgreed = t.checked; refreshBar(); break;
+      case 'regular': var nr = nextRegular(); if (nr) { if (isSite() && S.zone && S.zone.fee) { S.prefs = [nr.iso]; } S.start = nr.iso; S.dayIdx = nr.day; S.priAgreed = false; } render(); break;
+      case 'toCheckup': S.type = 'site'; S.plan = 'assessment'; S.start = ''; S.prefs = []; S.priAgreed = false; loadSlots(); go(S.zone && S.zone.verified ? 'time' : 'where'); break;
+      case 'eligNew': S.newOwner = true; render(); break;
       case 'newOwner': S.newOwner = true; render(); break;
       case 'back': back(); break;
       case 'next':
@@ -371,20 +402,44 @@
     if (!k) return;
     S[k] = e.target.value;
     if (k === 'address' || k === 'unit') { if (S.zone) { S.zone = null; S.feeAgreed = false; S.seen = ''; } }
+    if (k === 'email') queueElig();
     refreshBar();
   });
   app.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && e.target.dataset && (e.target.dataset.field === 'address' || e.target.dataset.field === 'unit')) { e.preventDefault(); checkAddress(); }
   });
 
+  // Private check while they type their email: the page only learns "returning or not".
+  var eligTimer = null;
+  function queueElig() {
+    clearTimeout(eligTimer);
+    var em = S.email.trim().toLowerCase();
+    if (S.plan || S.newOwner || !/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(em) || em === S.eligFor) return;
+    eligTimer = setTimeout(function () {
+      S.eligFor = em;
+      get({ action: 'elig', email: em, name: S.name, phone: S.phone }).then(function (r) {
+        if (S.email.trim().toLowerCase() !== em) return;
+        var was = S.elig; S.elig = r && r.ok && r.returning ? 'returning' : 'clear';
+        if (was !== S.elig && S.step === 'about') { var a = document.activeElement, id = a && a.id, pos = a && a.selectionStart; render(); var f = id && document.getElementById(id); if (f) { f.focus(); try { f.setSelectionRange(pos, pos); } catch (x) { } } }
+        else refreshBar();
+      }).catch(function () { });
+    }, 700);
+  }
+
   // ------------------------------------------------------------ boot
   if (API) {
-    get({ action: 'slots', type: 'video' }).then(function (r) {
-      if (!r.ok || !live) return;
-      for (var i = 0; i < r.days.length; i++) if (r.days[i].slots.length) {
-        live.querySelector('span').innerHTML = 'Next opening <strong>' + esc(r.days[i].label + ' · ' + r.days[i].slots[0].label) + '</strong>';
-        live.hidden = false; break;
-      }
+    var firstTwo = function (r) {
+      var out = [];
+      (r && r.ok ? r.days : []).forEach(function (d) { d.slots.forEach(function (x) { if (!x.priority && out.length < 2) out.push(d.label.replace(/,.*$/, '') + ' ' + x.label); }); });
+      return out;
+    };
+    Promise.all([get({ action: 'slots', type: 'site' }), get({ action: 'slots', type: 'site', plan: 'assessment' })]).then(function (rs) {
+      var reg = firstTwo(rs[0]), chk = firstTwo(rs[1]);
+      if (!live || !reg.length) return;
+      live.innerHTML = '<span class="bk-open"><i aria-hidden="true"></i><span>Next openings</span> <strong>' + esc(reg.join(' · ')) + '</strong></span>' +
+        (chk.length ? '<span class="bk-open gold"><i aria-hidden="true"></i><span>Architect Checkup · $300</span> <strong>' + esc(chk[0]) + '</strong></span>' : '') +
+        '<span class="bk-sooner">Need it sooner? Priority times are marked when you pick a time.</span>';
+      live.hidden = false;
     }).catch(function () { });
     if (S.type) loadSlots();
   }

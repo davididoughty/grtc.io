@@ -3,7 +3,12 @@
 .bk-head { margin-bottom: 28px; }
 .bk-head h1 { font-size: clamp(2.4rem, 7vw, 4rem); margin: 0; }
 .bk-lead { font-size: 1.15rem; color: var(--muted); margin: 14px 0 0; max-width: 560px; }
-.bk-live { display: inline-flex; align-items: center; gap: 10px; margin: 18px 0 0; padding: 10px 16px; border-radius: 980px; background: #fff; border: 1px solid rgba(24,37,33,.1); font-size: .92rem; }
+.bk-live { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 18px 0 0; }
+.bk-live[hidden] { display: none; }
+.bk-open { display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 980px; background: #fff; border: 1px solid rgba(24,37,33,.1); font-size: .92rem; }
+.bk-open > span { color: var(--muted, #62706b); }
+.bk-open.gold i { background: #b59553; animation: none; }
+.bk-sooner { flex-basis: 100%; font-size: .85rem; color: var(--muted, #62706b); }
 .bk-live i { width: 9px; height: 9px; border-radius: 50%; background: var(--signal); animation: bkpulse 2.2s infinite; }
 @keyframes bkpulse { 0% { box-shadow: 0 0 0 0 rgba(63,191,111,.55); } 70% { box-shadow: 0 0 0 9px rgba(63,191,111,0); } 100% { box-shadow: 0 0 0 0 rgba(63,191,111,0); } }
 @media (prefers-reduced-motion: reduce) { .bk-live i { animation: none; } }
@@ -94,3 +99,12 @@
 .bk-note { padding: 14px 16px; border-radius: 14px; background: #fbf7ec; border: 1px solid var(--line); font-size: .92rem; line-height: 1.55; margin: 0; }
 .bk-loading { color: var(--muted); font-size: .95rem; }
 @media (min-width: 760px) { .bk-bar { margin: 8px 0 0; border-radius: 22px; } }
+
+.bk-welcome { margin: 4px 0 14px; padding: 12px 16px; border-radius: 14px; background: #eef3ee; font-size: .95rem; line-height: 1.55; }
+.bk-slot.bk-pri { background: #fbf7ec; border: 1.5px solid #b59553; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.bk-slot.bk-pri small { font: 600 .68rem 'JetBrains Mono', monospace; letter-spacing: .06em; color: #8a6d32; }
+.bk-slot.bk-pri[aria-pressed="true"] { background: var(--forest); border-color: var(--forest); }
+.bk-slot.bk-pri[aria-pressed="true"] small { color: #e9d9b4; }
+.bk-legend { margin: 10px 0 0; font-size: .85rem; color: #6b5527; }
+.bk-link { background: none; border: 0; padding: 0; font: inherit; color: var(--forest); text-decoration: underline; cursor: pointer; }
+@media (max-width: 520px) { .bk-open { flex-wrap: wrap; row-gap: 2px; border-radius: 16px; font-size: .88rem; } }
