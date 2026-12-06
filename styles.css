@@ -319,3 +319,6 @@ details.faq p{margin:10px 0 0;color:var(--muted)}
 /* PR11 */
 .cta-book{margin-top:14px;font-size:.92rem}
 .cta-book a{color:var(--forest);font-weight:600}
+
+/* pricing list (contact page) */
+.price-list{display:grid;gap:10px;margin:18px 0}.price-row{display:flex;justify-content:space-between;gap:18px;align-items:flex-start;padding:16px 18px;border:1px solid rgba(24,37,33,.1);border-radius:14px;background:#fff}.price-row strong{display:block;margin-bottom:4px}.price-row span{color:#4d5c55;font-size:.95rem;line-height:1.55}.price-row b{white-space:nowrap;color:#1c4536;font-size:1.05rem}

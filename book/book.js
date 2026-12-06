@@ -16,8 +16,11 @@
   var TYPES = {
     site: { title: 'On-site walk-through', desc: 'Wi-Fi, network, POS and equipment. Weekdays, 10 AM–2 PM.', meta: '30 MIN · IN PERSON · DAVID CONFIRMS', icon: ICON.wifi },
     video: { title: 'Video visit', desc: 'Your website, Google listing, or anything you can show on screen.', meta: '30 MIN · GOOGLE MEET · INSTANT', icon: ICON.screen },
-    call: { title: 'Phone call', desc: 'A quick conversation about what you need. David calls you.', meta: '15 MIN · BY PHONE · INSTANT', icon: ICON.phone }
+    call: { title: 'Phone call', desc: 'A quick conversation about what you need. David calls you.', meta: '15 MIN · BY PHONE · INSTANT', icon: ICON.phone },
+    assess: { title: 'Business Technology Assessment', desc: 'A deeper, paid look: about 2 hours on site and a written plan of what to fix first. $300, paid at the visit.', meta: '2 HRS · IN PERSON · $300 · DAVID CONFIRMS', icon: ICON.check, paid: true }
   };
+  function typeKey() { return S.type === 'site' && S.plan === 'assessment' ? 'assess' : S.type; }
+  function tTitle() { return TYPES[typeKey()].title; }
   var TOPICS = {
     site: ['Wi-Fi & coverage', 'Network gear & cabling', 'POS & payments', 'Smart home & Alexa', 'Cameras & security', 'Internet or phone contract'],
     remote: ['Website', 'Google Business listing', 'Email & domain', 'Online booking & forms', 'Social profiles', 'Something else']
@@ -27,7 +30,7 @@
 
   var params = new URLSearchParams(location.search);
   var S = {
-    step: 'type', type: TYPES[params.get('type')] ? params.get('type') : '', t0: Date.now(),
+    step: 'type', type: params.get('plan') === 'assessment' ? 'site' : (TYPES[params.get('type')] && params.get('type') !== 'assess' ? params.get('type') : ''), plan: params.get('plan') === 'assessment' ? 'assessment' : '', t0: Date.now(),
     address: '', unit: '', zone: null, zoneErr: '', seen: '', newOwner: false, feeAgreed: false,
     days: null, dayIdx: 0, slotsErr: '', start: '', prefs: [],
     name: '', email: '', phone: '', contactPref: 'Text', orgType: 'A business', org: '', returning: 'First time', role: 'Owner',
@@ -84,10 +87,10 @@
 
   // ------------------------------------------------------------ steps
   function viewType() {
-    return '<div class="bk-card"><h2>How would you like to meet?</h2><p>Free, no obligation. Pick the way that suits you best.</p><div class="bk-opts">' +
+    return '<div class="bk-card"><h2>How would you like to meet?</h2><p>The first three are free, with no obligation. Want a deeper look? Book the paid assessment.</p><div class="bk-opts">' +
       Object.keys(TYPES).map(function (k) {
         var t = TYPES[k];
-        return '<button type="button" class="bk-opt" data-type="' + k + '" aria-pressed="' + (S.type === k) + '"><span class="ic">' + t.icon + '</span><span><strong>' + t.title + '</strong><small>' + t.desc + '</small><em>' + t.meta + '</em></span></button>';
+        return '<button type="button" class="bk-opt" data-type="' + k + '" aria-pressed="' + (typeKey() === k) + '"><span class="ic">' + t.icon + '</span><span><strong>' + t.title + '</strong><small>' + t.desc + '</small><em>' + t.meta + '</em></span></button>';
       }).join('') + '</div><p class="bk-fine">' + ELIG + '</p></div>';
   }
 
@@ -186,7 +189,7 @@
   }
 
   function viewReview() {
-    var rows = [['TYPE', TYPES[S.type].title], ['WHEN', isSite() && S.prefs.length > 1 ? S.prefs.map(function (p) { return labelFor(p); }).join(' or ') : whenText()]];
+    var rows = [['TYPE', tTitle()], ['WHEN', isSite() && S.prefs.length > 1 ? S.prefs.map(function (p) { return labelFor(p); }).join(' or ') : whenText()]];
     if (isSite()) {
       rows.push(['WHERE', '✓ ' + S.zone.formatted + (S.unit ? ', ' + S.unit : '')]);
       if (S.equipLoc) rows.push(['ACCESS', [S.equipLoc, S.equipAccess].filter(Boolean).join(' · ')]);
@@ -219,7 +222,7 @@
       return '<div class="bk-card"><h2>Welcome back, ' + first + '.</h2><p>Your request is with David. He\'ll confirm personally, usually within a few business hours.</p>' + tech() + '</div>';
     }
     if (r.result === 'booked') {
-      return '<div class="bk-pass"><span class="tag">● CONFIRMED · ' + esc(r.id) + '</span><strong>' + esc(r.when) + '</strong><span>' + esc(TYPES[S.type].title) + (S.type === 'call' ? ' · David calls you' : ' · Google Meet') + '</span></div>' +
+      return '<div class="bk-pass"><span class="tag">● CONFIRMED · ' + esc(r.id) + '</span><strong>' + esc(r.when) + '</strong><span>' + esc(tTitle()) + (S.type === 'call' ? ' · David calls you' : ' · Google Meet') + '</span></div>' +
         '<div class="bk-card"><h2>You\'re booked, ' + first + '.</h2><p>A confirmation and calendar invite are on the way to ' + esc(r.email) + '.</p>' +
         (r.meet ? '<div class="bk-actions"><a class="btn" href="' + esc(r.meet) + '" target="_blank" rel="noopener">Join Google Meet</a></div>' : '') + tech() + '</div>';
     }
@@ -242,10 +245,10 @@
     return false;
   }
   function barText() {
-    if (S.step === 'type') return S.type ? ['● FREE', TYPES[S.type].title] : ['● FREE · NO OBLIGATION', 'Pick how to meet'];
+    if (S.step === 'type') return S.type ? [S.plan ? '● $300 · PAID' : '● FREE', tTitle()] : ['● FREE · NO OBLIGATION', 'Pick how to meet'];
     if (S.step === 'where') return ['● ' + (S.zone && S.zone.fee ? '$' + S.zone.fee + ' TRAVEL FEE' : 'IN PERSON'), S.zone && S.zone.verified ? S.zone.formatted : 'Enter your address'];
     if (S.step === 'review') return ['● ' + (isSite() ? 'DAVID CONFIRMS' : 'INSTANT'), whenText()];
-    return ['● ' + TYPES[S.type].title.toUpperCase(), isSite() && S.prefs.length ? S.prefs.map(labelFor).join(' / ') : whenText()];
+    return ['● ' + tTitle().toUpperCase(), isSite() && S.prefs.length ? S.prefs.map(labelFor).join(' / ') : whenText()];
   }
   function bar() {
     var st = steps(), i = st.indexOf(S.step), t = barText();
@@ -270,7 +273,7 @@
   // ------------------------------------------------------------ data
   function loadSlots() {
     S.days = null; S.slotsErr = '';
-    get({ action: 'slots', type: S.type, minutes: isSite() && S.zone ? S.zone.minutes : '' }).then(function (r) {
+    get({ action: 'slots', type: S.type, plan: S.plan, minutes: isSite() && S.zone ? S.zone.minutes : '' }).then(function (r) {
       if (!r.ok) throw new Error(r.error);
       S.days = r.days;
       var first = r.days.findIndex(function (d) { return d.slots.length; });
@@ -300,7 +303,7 @@
     S.busy = true; S.err = ''; render();
     var ts = document.querySelector('[name="cf-turnstile-response"]');
     var body = {
-      action: 'request', type: S.type, start: isSite() && S.prefs.length ? S.prefs[0] : S.start, prefs: S.prefs,
+      action: 'request', type: S.type, plan: S.plan, start: isSite() && S.prefs.length ? S.prefs[0] : S.start, prefs: S.prefs,
       address: S.zone ? S.zone.formatted : '', unit: S.unit, feeAgreed: S.feeAgreed, newOwner: S.newOwner,
       name: S.name, email: S.email, phone: S.phone, contactPref: S.contactPref, orgType: S.orgType, org: S.orgType === 'A business' ? S.org : '',
       role: S.role, approverSelf: S.approverSelf === 'Yes', approverName: S.approverName, approverRole: S.approverRole, approverContact: S.approverContact,
@@ -328,8 +331,9 @@
     var t = e.target.closest('button, input[type=checkbox]');
     if (!t) return;
     if (t.dataset.type) {
-      var prev = S.type; S.type = t.dataset.type;
-      if (prev !== S.type) { S.start = ''; S.prefs = []; S.topics = []; loadSlots(); }
+      var prev = typeKey(), k = t.dataset.type;
+      S.type = k === 'assess' ? 'site' : k; S.plan = k === 'assess' ? 'assessment' : '';
+      if (prev !== typeKey()) { S.start = ''; S.prefs = []; S.topics = []; loadSlots(); }
       if (S.step !== 'type') { go('time'); return; }
       render(); return;
     }
