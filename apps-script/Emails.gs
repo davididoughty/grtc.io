@@ -201,7 +201,7 @@ function sendApprovalRequest_(o) {
     ['FLAGS', o.flags ? '⚑ ' + esc_(o.flags) : (o.returning === 'yes' ? 'Returning customer' : 'First-time · email confirmed')],
     ['HOLD ENDS', esc_(fmt(new Date(o.holdEnd), 'EEE h:mm a'))]
   ];
-  mail_(owner(), 'New in-person request · ' + o.name + ' · ' + fmt(new Date(o.start), 'EEE h:mm a'),
+  mail_(owner(), (Number(o.priorityFee) ? 'PRIORITY request (call now) · ' : 'New in-person request · ') + o.name + ' · ' + fmt(new Date(o.start), 'EEE h:mm a'),
     emailShell_(o.name + ' · ' + dayLabel_(new Date(o.start)), kv_(rows) + btn_('Open approval page', adminLink_(o.id)) + btn_('Call ' + o.name.split(' ')[0], 'tel:' + normPhone_(o.phone), false) +
       small_('Opens your signed-in approval page: accept, notes, suggest other times or offer video. The confirmation call is added to your calendar after you accept.'), false));
 }

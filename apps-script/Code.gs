@@ -35,7 +35,7 @@ var DEFAULTS = {
   RESPONSE_BUSINESS_HOURS: '4', HOLD_BUSINESS_HOURS: '6', LOCK_HOURS_BEFORE: '30',
   EMAIL_CONFIRM_MINUTES: '30',
   FREE_PERIOD_DAYS: '183',
-  PRIORITY_FEE: '75', PRIORITY_MIN_HOURS: '4', FEATURE_PRIORITY: 'on',
+  PRIORITY_FEE: '75', PRIORITY_MIN_HOURS: '4', PRIORITY_HOLD_HOURS: '2', FEATURE_PRIORITY: 'on',
   FEATURE_FEES: 'on', FEATURE_CALL_GATE: 'on', FEATURE_ELIGIBILITY: 'on',
   FEATURE_SEEN_BEFORE: 'on', FEATURE_SUMMARY: 'on', FEATURE_CONTACTS: 'off', FEATURE_HUBSPOT: 'off'
 };
@@ -237,7 +237,8 @@ function computeSlots_(type, driveMin, lenMin) {
         var s = at_(day, m), e = lenMin ? new Date(s.getTime() + lenMin * 60000) : siteEnd_(s);
         var lead = (s - now) / 3600000, pri = lead < num('SITE_NOTICE_HOURS');
         // Short-notice times stay bookable as Priority visits (clearly marked, fee agreed up front).
-        if (pri && (!on('FEATURE_PRIORITY') || lead < num('PRIORITY_MIN_HOURS'))) return;
+        // Priority only close to home (no travel fee): farther short-notice visits start with a call.
+        if (pri && (!on('FEATURE_PRIORITY') || lead < num('PRIORITY_MIN_HOURS') || !(Number(driveMin) > 0 && Number(driveMin) <= num('FREE_MAX_MIN')))) return;
         if (clash_(siteBusy, new Date(s.getTime() - travel * 60000), new Date(e.getTime() + (num('SITE_WRAP_MIN') + travel) * 60000), 0)) return;
         slots.push({ start: s.toISOString(), label: windowLabel_(s), callFirst: lead < num('CALL_FIRST_HOURS'), priority: pri });
       });
@@ -396,6 +397,7 @@ function apiRequest_(b) {
       if (z.fee && !b.feeAgreed) return { ok: false, error: 'fee_not_agreed' };
       var lead = (start - now) / 3600000;
       if (lead < num('SITE_NOTICE_HOURS')) {
+        if (z.fee) return { ok: false, error: 'call_us' };
         if (!b.priorityAgreed) return { ok: false, error: 'priority_not_agreed' };
         o.priorityFee = num('PRIORITY_FEE');
         o.flags = [o.flags, 'PRIORITY visit: customer agreed to +$' + o.priorityFee].filter(String).join(' | ');
@@ -414,7 +416,7 @@ function apiRequest_(b) {
       o.eventId = ev.getId();
       if (returning) {
         o.status = 'REQUESTED';
-        o.holdEnd = holdEndFor_(now, start);
+        o.holdEnd = holdEndFor_(now, start, !!o.priorityFee);
         ev.setTitle('[HOLD] Tech Check · ' + name + ' · ' + (g.town || ''));
         insert_(o); syncTravel_(o);
         sendRequestReceived_(o); sendApprovalRequest_(o); syncContact_(o);
@@ -473,8 +475,9 @@ function apiElig_(p) {
   return { ok: true, returning: true };
 }
 
-function holdEndFor_(from, start) {
-  var a = addBusinessHours_(from, num('HOLD_BUSINESS_HOURS'));
+function holdEndFor_(from, start, priority) {
+  // Priority requests skip the usual queue: if David hasn't confirmed within 2 hours, the customer is offered regular times.
+  var a = priority ? new Date(new Date(from).getTime() + num('PRIORITY_HOLD_HOURS') * 3600000) : addBusinessHours_(from, num('HOLD_BUSINESS_HOURS'));
   var b = new Date(new Date(start).getTime() - num('LOCK_HOURS_BEFORE') * 3600000);
   return a < b ? a : b;
 }
@@ -538,7 +541,7 @@ function confirmEmail_(p) {
       ev = cal_().createEvent('[HOLD] Tech Check · ' + o.name, start, new Date(o.end), { location: o.verifiedAddress });
     }
     if (ev) { ev.setTitle('[HOLD] Tech Check · ' + o.name + ' · ' + (o.verifiedAddress.split(',')[1] || '').trim()); ev.setDescription(bookingDescription_(o) + '\n\nSTATUS      Requested · awaiting your approval'); }
-    save_(o, { status: 'REQUESTED', eventId: ev ? ev.getId() : '', holdEnd: holdEndFor_(now, start) });
+    save_(o, { status: 'REQUESTED', eventId: ev ? ev.getId() : '', holdEnd: holdEndFor_(now, start, !!Number(o.priorityFee)) });
     syncTravel_(o);
   } finally { lock.releaseLock(); }
   sendRequestReceived_(o); sendApprovalRequest_(o); syncContact_(o);
@@ -1067,7 +1070,7 @@ function tick() {
       } else if (o.status === 'REQUESTED' && o.holdEnd && now > new Date(o.holdEnd)) {
         removeEvent_(o.eventId); removeTravel_(o);
         var options = [];
-        computeSlots_('site', o.driveMin).forEach(function (d) { d.slots.forEach(function (s) { if (options.length < 3) options.push(s.start); }); });
+        computeSlots_('site', o.driveMin).forEach(function (d) { d.slots.forEach(function (s) { if (!s.priority && options.length < 3) options.push(s.start); }); });
         save_(o, { status: 'EXPIRED', eventId: '' });
         sendOptions_(o, options, '', true);
         mail_(owner(), 'Hold expired · ' + o.name, emailShell_('A request expired', '<p>' + esc_(o.name) + '\'s request for ' + esc_(dayLabel_(start)) + ' wasn\'t answered in time. They\'ve been sent other options. You can still courtesy-confirm it from the <a href="' + adminLink_(o.id) + '">approval page</a> if the time is free.</p>', false));
