@@ -23,8 +23,9 @@ var DEFAULTS = {
   FREE_MAX_MIN: '30', ZONE2_MAX_MIN: '45', ZONE3_MAX_MIN: '60',
   FEE_ZONE2: '50', FEE_ZONE3: '75',
   SITE_WINDOWS: '10:00,11:30,13:00',
-  CANCEL_POLICY: 'Need to change plans? You can reschedule or cancel free of charge up to 24 hours before your visit.',
-  REVIEW_URL: 'https://www.google.com/search?q=Golden+Ratio+Technical+Collective',
+  CANCEL_POLICY: 'Changes and cancellations: you can reschedule or cancel free of charge up to 24 hours before your visit using the link in this email. Inside 24 hours, please call or text so we can adjust. A travel fee you\'ve agreed to is collected only if the visit happens.',
+  REVIEW_URL: 'https://g.page/r/CUO_9Y0AWIebEAI/review',
+  SAFETY_GRACE_MIN: '45', SAFETY_ESCALATE_MIN: '15', SAFETY_CONTACT: '',
   SELF_SERVE_HOURS: '24',
   SITE_VISIT_MIN: '30', SITE_WRAP_MIN: '15', TRAVEL_PAD_MIN: '10', TRAVEL_DEFAULT_MIN: '30',
   SITE_MAX_PER_DAY: '3',
@@ -113,7 +114,7 @@ var COLS = ['id', 'token', 'createdAt', 'updatedAt', 'status', 'type', 'start', 
   'approverContact', 'approverOnSite', 'returning', 'address', 'unit', 'locationName', 'verifiedAddress',
   'driveMin', 'zone', 'fee', 'feeAgreedAt', 'parking', 'equipLoc', 'equipAccess', 'isp', 'accountHolder',
   'notes', 'topics', 'newOwner', 'callFirst', 'flags', 'holdEnd', 'eventId', 'callEventId', 'customerNote',
-  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp', 'leaveBy', 'travelCheck2', 'travelCheck1'];
+  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp', 'leaveBy', 'travelCheck2', 'travelCheck1', 'safetyExtendMin', 'safetyPingAt', 'safetyAlertAt', 'arrivedGeo'];
 
 var SHEET_CACHE_ = null, ROWS_CACHE_ = null;
 var TEXT_COLS = ['id', 'token', 'windowLabel', 'name', 'email', 'phone', 'unit', 'address', 'verifiedAddress', 'org', 'locationName', 'isp', 'accountHolder', 'parking', 'notes', 'customerNote', 'privateNote', 'callOutcome', 'wrapUp'];
@@ -751,10 +752,48 @@ function adminOnMyWay(id) {
   sendOnMyWay_(o);
   return { ok: true, msg: 'On my way sent to ' + o.name + '.' };
 }
-function adminArrived(id) {
-  var o = visitGuard_(id);
-  save_(o, { arrivedAt: o.arrivedAt || new Date() });
-  return { ok: true, msg: 'Arrival logged at ' + fmt(new Date(o.arrivedAt), 'h:mm a') + '.' };
+function adminArrived(id, when, geo) {
+  var o = visitGuard_(id), at = new Date();
+  if (when) { // "HH:MM" correction for today's visit, e.g. you forgot to tap or walked into an emergency
+    var m = String(when).match(/^(\d{1,2}):(\d{2})$/);
+    if (m) { at = new Date(new Date(o.start)); at.setHours(+m[1], +m[2], 0, 0); }
+  }
+  var geoNote = '';
+  if (geo && isFinite(geo.lat) && isFinite(geo.lng)) {
+    try {
+      var r = Maps.newGeocoder().geocode(o.verifiedAddress).results[0].geometry.location;
+      var mi = haversineMi_(geo.lat, geo.lng, r.lat, r.lng);
+      geoNote = mi < 0.25 ? 'GPS: on site' : 'GPS: ' + mi.toFixed(1) + ' mi from site';
+    } catch (e) { geoNote = 'GPS: captured'; }
+  }
+  save_(o, { arrivedAt: at, arrivedGeo: geoNote, safetyPingAt: '', safetyAlertAt: '' });
+  return { ok: true, msg: 'Arrival logged at ' + fmt(at, 'h:mm a') + (geoNote ? ' · ' + geoNote : '') + '. Safety check-in due by ' + fmt(safetyDue_(o), 'h:mm a') + '.' };
+}
+function adminExtend(id, mins) {
+  var o = visitGuard_(id), add = Math.max(5, Math.min(240, Number(mins) || 30));
+  save_(o, { safetyExtendMin: (Number(o.safetyExtendMin) || 0) + add, safetyPingAt: '', safetyAlertAt: '' });
+  return { ok: true, msg: 'Extended ' + add + ' min. Safety check-in now due by ' + fmt(safetyDue_(o), 'h:mm a') + '.' };
+}
+function haversineMi_(a1, o1, a2, o2) {
+  var R = 3958.8, t = Math.PI / 180, dA = (a2 - a1) * t, dO = (o2 - o1) * t;
+  var x = Math.sin(dA / 2) * Math.sin(dA / 2) + Math.cos(a1 * t) * Math.cos(a2 * t) * Math.sin(dO / 2) * Math.sin(dO / 2);
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+// Safety: after you tap Arrived, if Done isn't tapped by the visit's end + grace (+ any extensions),
+// you get a check-in email; if still nothing after SAFETY_ESCALATE_MIN, SAFETY_CONTACT is alerted.
+function safetyDue_(o) { return new Date(new Date(o.end).getTime() + (num('SAFETY_GRACE_MIN') + (Number(o.safetyExtendMin) || 0)) * 60000); }
+function safetyCheck_(o, now) {
+  var due = safetyDue_(o);
+  if (now < due) return;
+  if (!o.safetyPingAt) {
+    mail_(owner(), '⏱ Still at ' + o.name + '? Check in', emailShell_('Quick safety check-in', '<p>You arrived at ' + esc_(o.verifiedAddress) + ' at ' + esc_(fmt(new Date(o.arrivedAt), 'h:mm a')) + ' and haven\'t tapped Done.</p><p>Open the visit page and tap <b>Done</b> or <b>Extend</b>.' + (prop('SAFETY_CONTACT') ? ' If nothing happens in ' + num('SAFETY_ESCALATE_MIN') + ' minutes, your safety contact will be notified.' : '') + '</p>' + btn_('Open visit page', adminLink_(o.id)), false));
+    save_(o, { safetyPingAt: now });
+  } else if (!o.safetyAlertAt && prop('SAFETY_CONTACT') && now - new Date(o.safetyPingAt) >= num('SAFETY_ESCALATE_MIN') * 60000) {
+    var to = prop('SAFETY_CONTACT');
+    mail_(to, 'Safety check: David hasn\'t checked out of a visit', emailShell_('David hasn\'t checked out', '<p>This is an automatic safety message from GRTC\'s booking system.</p><p>David arrived at <b>' + esc_(o.verifiedAddress) + (o.unit ? ', ' + esc_(o.unit) : '') + '</b> at ' + esc_(fmt(new Date(o.arrivedAt), 'h:mm a')) + ' for a visit with ' + esc_(o.name) + (o.org ? ' (' + esc_(o.org) + ')' : '') + (o.phone ? ', phone ' + esc_(o.phone) : '') + '. He was due to check out by ' + esc_(fmt(due, 'h:mm a')) + ' and hasn\'t responded to a check-in.</p><p>Please try calling him. If you can\'t reach him, consider contacting the customer or local authorities.</p>', false));
+    save_(o, { safetyAlertAt: now });
+    mail_(owner(), 'Safety contact notified · ' + o.name, emailShell_('Your safety contact was notified', '<p>' + esc_(to) + ' was emailed because the visit with ' + esc_(o.name) + ' wasn\'t checked out. Tap Done or Extend on the <a href="' + adminLink_(o.id) + '">visit page</a> and let them know you\'re OK.</p>', false));
+  }
 }
 function adminDone(id, wrapUp, sendRecap) {
   var o = visitGuard_(id);
@@ -994,6 +1033,8 @@ function tick() {
         else if (o.type === 'site' && !o.travelCheck1 && h <= 1.1 && h > 0.25) recheckTravel_(o, 'travelCheck1');
         if (!o.remind24 && h <= 24 && h > 3) { sendReminder_(o, 24); save_(o, { remind24: now }); }
         else if (!o.remind2 && h <= 2.25 && h > 0) { sendReminder_(o, 2); save_(o, { remind2: now }); }
+      } else if (o.type === 'site' && ['CONFIRMED', 'VERIFIED'].indexOf(o.status) > -1 && o.arrivedAt && !o.doneAt && start && now - start < 10 * 3600000) {
+        safetyCheck_(o, now);
       } else if (['CONFIRMED', 'VERIFIED', 'BOOKED'].indexOf(o.status) > -1 && start && now - start > 3 * 3600000) {
         save_(o, { status: 'COMPLETED' });
       }

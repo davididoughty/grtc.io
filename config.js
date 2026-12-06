@@ -10,7 +10,7 @@ window.GRTC_CONFIG = {
   fallbackBookingUrl: "https://goldenratiotechnicalcollective.com/contact.html",
 
   // Optional Cloudflare Turnstile SITE key (public). The secret goes only in Apps Script.
-  turnstileSiteKey: "",
+  turnstileSiteKey: "0x4AAAAAAGhqd3SL7pXaD5U3",
 
   // Business contact used on the booking page.
   phoneDisplay: "(267) 279-9298",

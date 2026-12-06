@@ -147,8 +147,11 @@
     <span class="sub" style="font-size:13px"><?= b.onMyWayAt ? 'On my way sent ✓ · ' : '' ?><?= b.arrivedAt ? 'Arrived ✓ · ' : '' ?><?= b.doneAt ? 'Done ✓' : '' ?></span>
     <div class="row">
       <button class="alt" onclick="visit('adminOnMyWay')">On my way</button>
-      <button class="alt" onclick="visit('adminArrived')">Arrived</button>
+      <button class="alt" onclick="arrived()">Arrived</button>
+      <button class="alt" onclick="extend()">Extend +30 min</button>
     </div>
+    <label>Arrived at a different time? (e.g. 11:40)<input type="text" id="atime" maxlength="5" placeholder="leave blank for now"></label>
+    <? if (b.arrivedGeo) { ?><span class="sub" style="font-size:13px"><?= b.arrivedGeo ?></span><? } ?>
     <label>Recap for the customer (one point per line: what you saw, what you recommend, next step)
       <textarea id="wrap" rows="5" maxlength="1500" style="font:inherit;padding:10px 12px;border:1px solid #d6d8d2;border-radius:12px"><?= b.wrapUp ?></textarea></label>
     <div class="row"><button class="gold" onclick="finish(true)">Done · send recap</button><button class="alt" onclick="finish(false)">Done · no email</button></div>
@@ -170,6 +173,14 @@
       if (fn === 'adminAccept') r.adminAccept(ID, c, p, w ? w.checked : false);
       else r[fn](ID, c);
     }
+    function arrived() {
+      busy(true);
+      var t = document.getElementById('atime').value.trim();
+      var send = function (geo) { google.script.run.withSuccessHandler(done).withFailureHandler(fail).adminArrived(ID, t, geo); };
+      if (!t && navigator.geolocation) navigator.geolocation.getCurrentPosition(function (p) { send({ lat: p.coords.latitude, lng: p.coords.longitude }); }, function () { send(null); }, { timeout: 8000, maximumAge: 60000 });
+      else send(null);
+    }
+    function extend() { busy(true); google.script.run.withSuccessHandler(done).withFailureHandler(fail).adminExtend(ID, 30); }
     function visit(fn) { busy(true); google.script.run.withSuccessHandler(done).withFailureHandler(fail)[fn](ID); }
     function finish(send) { busy(true); google.script.run.withSuccessHandler(done).withFailureHandler(fail).adminDone(ID, document.getElementById('wrap').value, send); }
     function call(outcome) {
