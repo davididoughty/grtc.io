@@ -17,7 +17,7 @@
     site: { title: 'On-site walk-through', desc: 'Wi-Fi, network, POS and equipment. Weekdays, 10 AM–2 PM.', meta: '30 MIN · IN PERSON · DAVID CONFIRMS', icon: ICON.wifi },
     video: { title: 'Video visit', desc: 'Your website, Google listing, or anything you can show on screen.', meta: '30 MIN · GOOGLE MEET · INSTANT', icon: ICON.screen },
     call: { title: 'Phone call', desc: 'A quick conversation about what you need. David calls you.', meta: '15 MIN · BY PHONE · INSTANT', icon: ICON.phone },
-    assess: { title: 'Business Technology Assessment', desc: 'A deeper, paid look: about 2 hours on site and a written plan of what to fix first. $300, paid at the visit.', meta: '2 HRS · IN PERSON · $300 · DAVID CONFIRMS', icon: ICON.check, paid: true }
+    assess: { title: 'Architect Checkup', desc: 'About 2 hours on site, plus written documentation: an inventory of your systems and a prioritized plan. $300, paid at the visit.', meta: '2 HRS · IN PERSON · $300 · DAVID CONFIRMS', icon: ICON.check, paid: true }
   };
   function typeKey() { return S.type === 'site' && S.plan === 'assessment' ? 'assess' : S.type; }
   function tTitle() { return TYPES[typeKey()].title; }
@@ -87,7 +87,7 @@
 
   // ------------------------------------------------------------ steps
   function viewType() {
-    return '<div class="bk-card"><h2>How would you like to meet?</h2><p>The first three are free, with no obligation. Want a deeper look? Book the paid assessment.</p><div class="bk-opts">' +
+    return '<div class="bk-card"><h2>How would you like to meet?</h2><p>The first three are free, with no obligation. Want a deeper look? Book the $300 Architect Checkup.</p><div class="bk-opts">' +
       Object.keys(TYPES).map(function (k) {
         var t = TYPES[k];
         return '<button type="button" class="bk-opt" data-type="' + k + '" aria-pressed="' + (typeKey() === k) + '"><span class="ic">' + t.icon + '</span><span><strong>' + t.title + '</strong><small>' + t.desc + '</small><em>' + t.meta + '</em></span></button>';
