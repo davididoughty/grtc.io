@@ -461,7 +461,7 @@ function createRemoteEvent_(o) {
 function bookingDescription_(o) {
   var L = [];
   L.push('PASS        ' + o.id);
-  if (o.plan === 'assessment') L.push('SERVICE     Business Technology Assessment · about ' + Math.round(num('ASSESS_MIN') / 60) + ' hrs · $' + num('ASSESS_PRICE') + ' (paid, outside the free-visit rule)');
+  if (o.plan === 'assessment') L.push('SERVICE     Architect Checkup · about ' + Math.round(num('ASSESS_MIN') / 60) + ' hrs · $' + num('ASSESS_PRICE') + ' (paid, outside the free-visit rule)');
   if (o.type === 'site') {
     L.push('APPOINTMENT ' + dayLabel_(new Date(o.start)) + ' · ' + timeLabel_(new Date(o.start)));
     L.push('ADDRESS     ✓ ' + o.verifiedAddress + (o.unit ? ' · ' + o.unit : ''));
@@ -571,7 +571,7 @@ function adminAccept(id, customerNote, privateNote, waiveFee) {
     var ev = o.eventId ? cal_().getEventById(o.eventId) : null;
     if (!ev) ev = cal_().createEvent('Tech Check', start, new Date(o.end));
     var town = (o.verifiedAddress.split(',')[1] || '').trim();
-    ev.setTitle((o.plan === 'assessment' ? 'Assessment ($' + num('ASSESS_PRICE') + ') · ' : 'Tech Check · On-site · ') + o.name + ' · ' + town);
+    ev.setTitle((o.plan === 'assessment' ? 'Architect Checkup ($' + num('ASSESS_PRICE') + ') · ' : 'Tech Check · On-site · ') + o.name + ' · ' + town);
     ev.setLocation(o.verifiedAddress + (o.unit ? ', ' + o.unit : ''));
     var originalFee = Number(o.fee) || 0, fee = waiveFee ? 0 : o.fee;
     var changes = { customerNote: clip_(customerNote, 300), privateNote: clip_(privateNote, 500), fee: fee };
