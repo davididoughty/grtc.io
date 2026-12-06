@@ -139,3 +139,16 @@ Use plus-addresses: `david+test1@goldenratiotechnicalcollective.com`, `david+tes
 4. Actions tab → *Deploy booking backend* → **Run workflow** once to test.
 
 To revoke later: myaccount.google.com → Security → Third-party connections → clasp → Remove access.
+
+## 11. Priority and emergency pricing (quote on the call, confirm in writing)
+
+- **Priority** (in person, sooner than 48 hours, regular hours, no-fee area only): flat +$75. Paid work on top is $125/hr.
+- **Emergency** (after hours or holidays): $250/hr on site, 1-hour minimum, plus the travel fee for their area ($0, $50 or $75). Phone only, never booked online.
+- **After-hours return travel:** if the visit ends after close of business (weekdays 7 PM, Saturday 5 PM, Sunday 4 PM), the trip home is charged at the same rate as the trip out. In the no-fee area both are $0.
+- Priority and emergency never stack: inside business hours is Priority, outside is Emergency.
+
+**Written confirmation template (text or email, before you leave):**
+
+> Tonight's emergency visit: $[TOTAL]. That's $250 for the first hour on site, $[TRAVEL] travel to your site and $[TRAVEL] travel home after hours. Any extra time on site is $250 an hour. Reply YES to confirm and I'll head out.
+
+Example: called at 6 PM, an hour away, working 7 to 8 PM: $250 + $75 + $75 = **$400**.
