@@ -87,7 +87,7 @@ function sendRequestReceived_(o) {
   mail_(o.email, 'We\'ve got your request: ' + dayLabel_(new Date(o.start)) + ', ' + timeLabel_(new Date(o.start)), emailShell_('Thanks, ' + first_(o.name) + '. Your time is held.',
     p_('David personally confirms every in-person visit, usually within a few business hours. ' + (soon ? 'Because your visit is coming up soon, he\'ll give you a quick call to confirm it, so we don\'t miss you.' : 'Then he\'ll give you a quick call to go over the details, within one business day, usually sooner.')) +
     passCard_(o, 'REQUESTED', '#d4b678') +
-    kv_([['SERVICE', o.plan === 'assessment' ? 'Architect Checkup · about ' + Math.round(num('ASSESS_MIN') / 60) + ' hours · $' + num('ASSESS_PRICE') + ' · written documentation included' : 'Free Tech Check'], ['TRAVEL FEE', o.fee ? '$' + esc_(o.fee) + ' · agreed ' + esc_(fmt(new Date(o.feeAgreedAt), 'MMM d, h:mm a')) : 'None · home area'], ['PAYMENT', o.fee ? payChips_() : '']]) +
+    kv_([['SERVICE', o.plan === 'assessment' ? 'Architect Checkup · about ' + Math.round(num('ASSESS_MIN') / 60) + ' hours · $' + num('ASSESS_PRICE') + ' · written documentation included' : 'Free Tech Check'], ['TRAVEL FEE', o.fee ? '$' + esc_(o.fee) + ' · agreed ' + esc_(fmt(new Date(o.feeAgreedAt), 'MMM d, h:mm a')) : 'None · home area'], ['PRIORITY', o.priorityFee ? 'Short-notice visit · +$' + esc_(o.priorityFee) + ' · agreed · paid at the visit' : ''], ['PAYMENT', o.fee ? payChips_() : '']]) +
     techCard_() + btn_('Prefer video or phone instead?', prop('BOOK_URL') + '?type=video', false)));
 }
 
@@ -109,7 +109,7 @@ function sendConfirmed_(o, opt) {
   mail_(o.email, 'Confirmed by David: ' + dayLabel_(new Date(o.start)) + ' at ' + timeLabel_(new Date(o.start)), emailShell_('You\'re on the calendar, ' + first_(o.name) + '.',
     p_(intro) + (o.customerNote ? '<div style="padding:14px 16px;border-radius:12px;background:' + BRAND.pale + ';font-style:italic;margin:0 0 12px">"' + esc_(o.customerNote) + '"</div>' : '') +
     passCard_(o, 'CONFIRMED BY DAVID') +
-    kv_([['SERVICE', o.plan === 'assessment' ? 'Architect Checkup · $' + num('ASSESS_PRICE') + ' · paid at the visit' : 'Free Tech Check'], ['ACCESS', esc_([o.equipLoc, o.equipAccess].filter(String).join(' · '))], ['TRAVEL FEE', feeRow], ['PAYMENT', payChips_()]]) +
+    kv_([['SERVICE', o.plan === 'assessment' ? 'Architect Checkup · $' + num('ASSESS_PRICE') + ' · paid at the visit' : 'Free Tech Check'], ['ACCESS', esc_([o.equipLoc, o.equipAccess].filter(String).join(' · '))], ['TRAVEL FEE', feeRow], ['PRIORITY', o.priorityFee ? 'Short-notice visit · +$' + esc_(o.priorityFee) + ' · paid at the visit' : ''], ['PAYMENT', payChips_()]]) +
     '<p style="margin:16px 0 8px;font-size:12px;font-weight:700;letter-spacing:.14em;color:' + BRAND.goldText + '">TO MAKE THE MOST OF A QUICK VISIT</p>' +
     '<ul style="margin:0 0 12px;padding-left:18px;font-size:14px;line-height:1.6"><li>Know where your modem and router are.</li><li>Have your internet provider\'s name handy (and the account holder, if that\'s someone else).</li><li>Have the person who usually handles your technology there, or reachable by phone.</li></ul>' +
     btn_('Reschedule or cancel', manageLink_(o)) + btn_('Text David', textLink_(), false) + techCard_() +
@@ -179,6 +179,7 @@ function sendWelcomeBack_(person, last, nextDate) {
     p_('Thanks for coming back to GRTC. It means a lot. Your complimentary Tech Check on <b>' + esc_(fmt(new Date(last.start || last.createdAt), 'MMMM d')) + '</b> covers the current 6-month window (phone, video and on-site visits all share one), so your next complimentary visit opens <b>' + esc_(fmt(nextDate, 'MMMM d')) + '</b>.') +
     p_('We\'d still love to help you now. Here are two easy ways to get going:') +
     kv_([['SERVICE VISIT', '$125/hr · quoted and approved before any work starts'], ['ARCHITECT CHECKUP', 'Our Business Technology Assessment · about 2 hours on site · $300 · includes written documentation and a prioritized plan · ' + '<a href="' + esc_(prop('BOOK_URL')) + '?plan=assessment">book it online</a>']]) +
+    p_('Happy to wait? <a href="' + esc_(prop('BOOK_URL')) + '">Book your next complimentary Tech Check</a> for any time from <b>' + esc_(fmt(nextDate, 'MMMM d')) + '</b> on.') +
     p_('Something unusual going on, like a move, an outage or a big change to your setup? Just call or text David. He\'s happy to talk it through and find what makes sense for you.') +
     btn_('Call David', telLink_()) + btn_('Text David', textLink_(), false) + btn_('Reply by email', 'mailto:' + prop('REPLY_TO') + '?subject=' + encodeURIComponent('Booking with GRTC'), false) + techCard_()));
 }
@@ -190,6 +191,7 @@ function sendApprovalRequest_(o) {
     ['PREFERRED', o.prefs && JSON.parse(o.prefs).length > 1 ? esc_(JSON.parse(o.prefs).map(function (s) { return dayLabel_(new Date(s)) + ' ' + windowLabel_(new Date(s)); }).join(' / ')) : ''],
     ['ADDRESS', '✓ ' + esc_(o.verifiedAddress) + (o.unit ? ', ' + esc_(o.unit) : '')],
     ['ZONE', 'About ' + esc_(o.driveMin) + ' min · ' + (o.fee ? '$' + esc_(o.fee) + ' fee agreed' : 'no travel fee')],
+    ['PRIORITY', o.priorityFee ? '<b>Short-notice visit · +$' + esc_(o.priorityFee) + ' agreed</b>' : ''],
     ['SITE', esc_([o.org, o.locationName, o.role].filter(String).join(' · '))],
     ['APPROVER', o.approverSelf === 'no' ? esc_(o.approverName + ' (' + o.approverRole + ') · on site: ' + o.approverOnSite + ' · ' + o.approverContact) : esc_(o.name) + ' can approve'],
     ['ACCESS', esc_([o.parking, o.equipLoc, o.equipAccess].filter(String).join(' · '))],
@@ -199,7 +201,7 @@ function sendApprovalRequest_(o) {
     ['FLAGS', o.flags ? '⚑ ' + esc_(o.flags) : (o.returning === 'yes' ? 'Returning customer' : 'First-time · email confirmed')],
     ['HOLD ENDS', esc_(fmt(new Date(o.holdEnd), 'EEE h:mm a'))]
   ];
-  mail_(owner(), 'New in-person request · ' + o.name + ' · ' + fmt(new Date(o.start), 'EEE h:mm a'),
+  mail_(owner(), (Number(o.priorityFee) ? 'PRIORITY request (call now) · ' : 'New in-person request · ') + o.name + ' · ' + fmt(new Date(o.start), 'EEE h:mm a'),
     emailShell_(o.name + ' · ' + dayLabel_(new Date(o.start)), kv_(rows) + btn_('Open approval page', adminLink_(o.id)) + btn_('Call ' + o.name.split(' ')[0], 'tel:' + normPhone_(o.phone), false) +
       small_('Opens your signed-in approval page: accept, notes, suggest other times or offer video. The confirmation call is added to your calendar after you accept.'), false));
 }

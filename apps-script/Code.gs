@@ -35,6 +35,7 @@ var DEFAULTS = {
   RESPONSE_BUSINESS_HOURS: '4', HOLD_BUSINESS_HOURS: '6', LOCK_HOURS_BEFORE: '30',
   EMAIL_CONFIRM_MINUTES: '30',
   FREE_PERIOD_DAYS: '183',
+  PRIORITY_FEE: '75', PRIORITY_MIN_HOURS: '4', PRIORITY_HOLD_HOURS: '2', FEATURE_PRIORITY: 'on',
   FEATURE_FEES: 'on', FEATURE_CALL_GATE: 'on', FEATURE_ELIGIBILITY: 'on',
   FEATURE_SEEN_BEFORE: 'on', FEATURE_SUMMARY: 'on', FEATURE_CONTACTS: 'off', FEATURE_HUBSPOT: 'off'
 };
@@ -59,6 +60,7 @@ function doGet(e) {
     switch (p.action) {
       case 'slots': return json_(apiSlots_(p));
       case 'zone': return json_(apiZone_(p));
+      case 'elig': return json_(apiElig_(p));
       case 'confirm': return confirmEmail_(p);
       case 'pick': return pickSlot_(p);
       case 'manage': return managePage_(p);
@@ -114,7 +116,7 @@ var COLS = ['id', 'token', 'createdAt', 'updatedAt', 'status', 'type', 'start', 
   'approverContact', 'approverOnSite', 'returning', 'address', 'unit', 'locationName', 'verifiedAddress',
   'driveMin', 'zone', 'fee', 'feeAgreedAt', 'parking', 'equipLoc', 'equipAccess', 'isp', 'accountHolder',
   'notes', 'topics', 'newOwner', 'callFirst', 'flags', 'holdEnd', 'eventId', 'callEventId', 'customerNote',
-  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp', 'leaveBy', 'travelCheck2', 'travelCheck1', 'safetyExtendMin', 'safetyPingAt', 'safetyAlertAt', 'arrivedGeo', 'plan'];
+  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp', 'leaveBy', 'travelCheck2', 'travelCheck1', 'safetyExtendMin', 'safetyPingAt', 'safetyAlertAt', 'arrivedGeo', 'plan', 'priorityFee'];
 
 var SHEET_CACHE_ = null, ROWS_CACHE_ = null;
 var TEXT_COLS = ['id', 'token', 'windowLabel', 'name', 'email', 'phone', 'unit', 'address', 'verifiedAddress', 'org', 'locationName', 'isp', 'accountHolder', 'parking', 'notes', 'customerNote', 'privateNote', 'callOutcome', 'wrapUp'];
@@ -233,10 +235,12 @@ function computeSlots_(type, driveMin, lenMin) {
       else if (siteCountOn_(busy, day) >= num('SITE_MAX_PER_DAY')) { note = 'full'; }
       else windows.forEach(function (m) {
         var s = at_(day, m), e = lenMin ? new Date(s.getTime() + lenMin * 60000) : siteEnd_(s);
-        var lead = (s - now) / 3600000;
-        if (lead < num('SITE_NOTICE_HOURS')) return;
+        var lead = (s - now) / 3600000, pri = lead < num('SITE_NOTICE_HOURS');
+        // Short-notice times stay bookable as Priority visits (clearly marked, fee agreed up front).
+        // Priority only close to home (no travel fee): farther short-notice visits start with a call.
+        if (pri && (!on('FEATURE_PRIORITY') || lead < num('PRIORITY_MIN_HOURS') || !(Number(driveMin) > 0 && Number(driveMin) <= num('FREE_MAX_MIN')))) return;
         if (clash_(siteBusy, new Date(s.getTime() - travel * 60000), new Date(e.getTime() + (num('SITE_WRAP_MIN') + travel) * 60000), 0)) return;
-        slots.push({ start: s.toISOString(), label: windowLabel_(s), callFirst: lead < num('CALL_FIRST_HOURS') });
+        slots.push({ start: s.toISOString(), label: windowLabel_(s), callFirst: lead < num('CALL_FIRST_HOURS'), priority: pri });
       });
       if (!slots.length && !note) {
         var anySoon = windows.some(function (m) { return (at_(day, m) - now) / 3600000 < num('SITE_NOTICE_HOURS'); });
@@ -359,7 +363,7 @@ function apiRequest_(b) {
       var last = recent.sort(function (x, y) { return new Date(y.createdAt) - new Date(x.createdAt); })[0];
       var next = new Date(new Date(last.createdAt).getTime() + num('FREE_PERIOD_DAYS') * 86400000);
       insert_({ id: uid_(), token: token_(), status: 'REPEAT_BLOCKED', type: type, name: name, email: email, phone: phone, org: clip_(b.org, 100), source: clip_(b.source, 40) });
-      sendWelcomeBack_({ name: name, email: email }, last, next);
+      welcomeBackOnce_({ name: name, email: email }, last, next);
       return { ok: true, result: 'repeat', email: email };
     }
     // --- flags for David (never auto-blocks: neighbours in other suites stay eligible)
@@ -392,6 +396,12 @@ function apiRequest_(b) {
       if (z.zone === 4) return { ok: false, error: 'plan_together' };
       if (z.fee && !b.feeAgreed) return { ok: false, error: 'fee_not_agreed' };
       var lead = (start - now) / 3600000;
+      if (lead < num('SITE_NOTICE_HOURS')) {
+        if (z.fee) return { ok: false, error: 'call_us' };
+        if (!b.priorityAgreed) return { ok: false, error: 'priority_not_agreed' };
+        o.priorityFee = num('PRIORITY_FEE');
+        o.flags = [o.flags, 'PRIORITY visit: customer agreed to +$' + o.priorityFee].filter(String).join(' | ');
+      }
       o.end = paid ? new Date(start.getTime() + num('ASSESS_MIN') * 60000) : siteEnd_(start);
       o.windowLabel = windowLabel_(start);
       o.address = clip_(b.address, 200); o.unit = clip_(b.unit, 40); o.locationName = clip_(b.locationName, 80);
@@ -406,7 +416,7 @@ function apiRequest_(b) {
       o.eventId = ev.getId();
       if (returning) {
         o.status = 'REQUESTED';
-        o.holdEnd = holdEndFor_(now, start);
+        o.holdEnd = holdEndFor_(now, start, !!o.priorityFee);
         ev.setTitle('[HOLD] Tech Check · ' + name + ' · ' + (g.town || ''));
         insert_(o); syncTravel_(o);
         sendRequestReceived_(o); sendApprovalRequest_(o); syncContact_(o);
@@ -433,8 +443,41 @@ function apiRequest_(b) {
   }
 }
 
-function holdEndFor_(from, start) {
-  var a = addBusinessHours_(from, num('HOLD_BUSINESS_HOURS'));
+// Early, private eligibility check while the customer types their email. The page only learns
+// "returning or not"; dates and details go to that inbox (at most one email per address per day).
+function recentFor_(email, phone) {
+  var since = new Date(Date.now() - num('FREE_PERIOD_DAYS') * 86400000);
+  return rows_().filter(function (r) {
+    var me = r.email === email || (phone && normPhone_(phone).length === 10 && normPhone_(r.phone) === normPhone_(phone));
+    return me && servedStatuses_().indexOf(r.status) > -1 && new Date(r.createdAt) > since;
+  }).sort(function (x, y) { return new Date(y.createdAt) - new Date(x.createdAt); });
+}
+function welcomeBackOnce_(person, last, next) {
+  var cache = CacheService.getScriptCache(), k = 'wb:' + String(person.email).toLowerCase();
+  if (cache.get(k)) return false;
+  cache.put(k, '1', 21600); // max cache life is 6 h; Script Properties back it up for the full day
+  var props = PropertiesService.getScriptProperties(), pk = 'WB_' + String(person.email).toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 80), today = fmt(new Date(), 'yyyy-MM-dd');
+  if (props.getProperty(pk) === today) return false;
+  props.setProperty(pk, today);
+  sendWelcomeBack_(person, last, next);
+  return true;
+}
+function apiElig_(p) {
+  var email = clip_(p.email, 120).trim().toLowerCase();
+  if (!on('FEATURE_ELIGIBILITY') || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: true, returning: false };
+  var cache = CacheService.getScriptCache(), rk = 'el:' + email, cnt = Number(cache.get(rk) || 0);
+  if (cnt >= 6) return { ok: true, returning: false };
+  cache.put(rk, String(cnt + 1), 3600);
+  var recent = recentFor_(email, clip_(p.phone, 30));
+  if (!recent.length) return { ok: true, returning: false };
+  var next = new Date(new Date(recent[0].createdAt).getTime() + num('FREE_PERIOD_DAYS') * 86400000);
+  welcomeBackOnce_({ name: clip_(p.name, 80) || 'there', email: email }, recent[0], next);
+  return { ok: true, returning: true };
+}
+
+function holdEndFor_(from, start, priority) {
+  // Priority requests skip the usual queue: if David hasn't confirmed within 2 hours, the customer is offered regular times.
+  var a = priority ? new Date(new Date(from).getTime() + num('PRIORITY_HOLD_HOURS') * 3600000) : addBusinessHours_(from, num('HOLD_BUSINESS_HOURS'));
   var b = new Date(new Date(start).getTime() - num('LOCK_HOURS_BEFORE') * 3600000);
   return a < b ? a : b;
 }
@@ -498,7 +541,7 @@ function confirmEmail_(p) {
       ev = cal_().createEvent('[HOLD] Tech Check · ' + o.name, start, new Date(o.end), { location: o.verifiedAddress });
     }
     if (ev) { ev.setTitle('[HOLD] Tech Check · ' + o.name + ' · ' + (o.verifiedAddress.split(',')[1] || '').trim()); ev.setDescription(bookingDescription_(o) + '\n\nSTATUS      Requested · awaiting your approval'); }
-    save_(o, { status: 'REQUESTED', eventId: ev ? ev.getId() : '', holdEnd: holdEndFor_(now, start) });
+    save_(o, { status: 'REQUESTED', eventId: ev ? ev.getId() : '', holdEnd: holdEndFor_(now, start, !!Number(o.priorityFee)) });
     syncTravel_(o);
   } finally { lock.releaseLock(); }
   sendRequestReceived_(o); sendApprovalRequest_(o); syncContact_(o);
@@ -1027,7 +1070,7 @@ function tick() {
       } else if (o.status === 'REQUESTED' && o.holdEnd && now > new Date(o.holdEnd)) {
         removeEvent_(o.eventId); removeTravel_(o);
         var options = [];
-        computeSlots_('site', o.driveMin).forEach(function (d) { d.slots.forEach(function (s) { if (options.length < 3) options.push(s.start); }); });
+        computeSlots_('site', o.driveMin).forEach(function (d) { d.slots.forEach(function (s) { if (!s.priority && options.length < 3) options.push(s.start); }); });
         save_(o, { status: 'EXPIRED', eventId: '' });
         sendOptions_(o, options, '', true);
         mail_(owner(), 'Hold expired · ' + o.name, emailShell_('A request expired', '<p>' + esc_(o.name) + '\'s request for ' + esc_(dayLabel_(start)) + ' wasn\'t answered in time. They\'ve been sent other options. You can still courtesy-confirm it from the <a href="' + adminLink_(o.id) + '">approval page</a> if the time is free.</p>', false));
