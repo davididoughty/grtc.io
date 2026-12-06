@@ -27,7 +27,7 @@ var DEFAULTS = {
   REVIEW_URL: 'https://g.page/r/CUO_9Y0AWIebEAI/review',
   SAFETY_GRACE_MIN: '45', SAFETY_ESCALATE_MIN: '15', SAFETY_CONTACT: '',
   SELF_SERVE_HOURS: '24',
-  SITE_VISIT_MIN: '30', SITE_WRAP_MIN: '15', TRAVEL_PAD_MIN: '10', TRAVEL_DEFAULT_MIN: '30',
+  SITE_VISIT_MIN: '30', ASSESS_MIN: '120', ASSESS_PRICE: '300', SITE_WRAP_MIN: '15', TRAVEL_PAD_MIN: '10', TRAVEL_DEFAULT_MIN: '30',
   SITE_MAX_PER_DAY: '3',
   SITE_NOTICE_HOURS: '48', CALL_FIRST_HOURS: '60',
   REMOTE_NOTICE_HOURS: '4',
@@ -114,7 +114,7 @@ var COLS = ['id', 'token', 'createdAt', 'updatedAt', 'status', 'type', 'start', 
   'approverContact', 'approverOnSite', 'returning', 'address', 'unit', 'locationName', 'verifiedAddress',
   'driveMin', 'zone', 'fee', 'feeAgreedAt', 'parking', 'equipLoc', 'equipAccess', 'isp', 'accountHolder',
   'notes', 'topics', 'newOwner', 'callFirst', 'flags', 'holdEnd', 'eventId', 'callEventId', 'customerNote',
-  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp', 'leaveBy', 'travelCheck2', 'travelCheck1', 'safetyExtendMin', 'safetyPingAt', 'safetyAlertAt', 'arrivedGeo'];
+  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp', 'leaveBy', 'travelCheck2', 'travelCheck1', 'safetyExtendMin', 'safetyPingAt', 'safetyAlertAt', 'arrivedGeo', 'plan'];
 
 var SHEET_CACHE_ = null, ROWS_CACHE_ = null;
 var TEXT_COLS = ['id', 'token', 'windowLabel', 'name', 'email', 'phone', 'unit', 'address', 'verifiedAddress', 'org', 'locationName', 'isp', 'accountHolder', 'parking', 'notes', 'customerNote', 'privateNote', 'callOutcome', 'wrapUp'];
@@ -214,7 +214,7 @@ function siteCountOn_(busy, day) {
 }
 
 // ---------------------------------------------------------------- slots
-function computeSlots_(type, driveMin) {
+function computeSlots_(type, driveMin, lenMin) {
   var now = new Date(), horizon = num('HORIZON_DAYS');
   var from = dayStart_(now), to = new Date(from.getTime() + (horizon + 1) * 86400000);
   var busy = busyList_(from, to), days = [];
@@ -232,7 +232,7 @@ function computeSlots_(type, driveMin) {
       if (wd === 0 || wd === 6) { note = 'weekend'; }
       else if (siteCountOn_(busy, day) >= num('SITE_MAX_PER_DAY')) { note = 'full'; }
       else windows.forEach(function (m) {
-        var s = at_(day, m), e = siteEnd_(s);
+        var s = at_(day, m), e = lenMin ? new Date(s.getTime() + lenMin * 60000) : siteEnd_(s);
         var lead = (s - now) / 3600000;
         if (lead < num('SITE_NOTICE_HOURS')) return;
         if (clash_(siteBusy, new Date(s.getTime() - travel * 60000), new Date(e.getTime() + (num('SITE_WRAP_MIN') + travel) * 60000), 0)) return;
@@ -259,15 +259,17 @@ function computeSlots_(type, driveMin) {
 function apiSlots_(p) {
   var type = ['site', 'video', 'call'].indexOf(p.type) > -1 ? p.type : 'video';
   var drive = type === 'site' ? Math.max(0, Math.min(120, Math.round(Number(p.minutes) || 0))) : 0;
-  var cache = CacheService.getScriptCache(), key = 'slots:' + type + ':' + drive, hit = cache.get(key);
+  var len = type === 'site' && p.plan === 'assessment' ? num('ASSESS_MIN') : 0;
+  var cache = CacheService.getScriptCache(), key = 'slots:' + type + ':' + drive + (len ? ':a' : ''), hit = cache.get(key);
   if (hit) return JSON.parse(hit);
-  var res = { ok: true, type: type, days: computeSlots_(type, drive), updated: new Date().toISOString() };
+  var res = { ok: true, type: type, days: computeSlots_(type, drive, len), updated: new Date().toISOString() };
   cache.put(key, JSON.stringify(res), 120);
   return res;
 }
-function slotStillOpen_(type, startIso, driveMin) {
+function slotStillOpen_(type, startIso, driveMin, lenMin) {
   CacheService.getScriptCache().remove('slots:' + type + ':' + Math.round(Number(driveMin) || 0));
-  return computeSlots_(type, driveMin).some(function (d) { return d.slots.some(function (s) { return s.start === startIso; }); });
+  if (lenMin) CacheService.getScriptCache().remove('slots:' + type + ':' + Math.round(Number(driveMin) || 0) + ':a');
+  return computeSlots_(type, driveMin, lenMin).some(function (d) { return d.slots.some(function (s) { return s.start === startIso; }); });
 }
 
 // ---------------------------------------------------------------- address + zones
@@ -352,7 +354,8 @@ function apiRequest_(b) {
     var mine = all.filter(function (r) { return r.email === email || (phone && normPhone_(r.phone) === normPhone_(phone)); });
     var recent = mine.filter(function (r) { return servedStatuses_().indexOf(r.status) > -1 && new Date(r.createdAt) > since; });
     var returning = mine.some(function (r) { return ['VERIFIED', 'BOOKED', 'COMPLETED'].indexOf(r.status) > -1; });
-    if (on('FEATURE_ELIGIBILITY') && recent.length && !b.newOwner) {
+    var paid = type === 'site' && b.plan === 'assessment';
+    if (on('FEATURE_ELIGIBILITY') && recent.length && !b.newOwner && !paid) {
       var last = recent.sort(function (x, y) { return new Date(y.createdAt) - new Date(x.createdAt); })[0];
       var next = new Date(new Date(last.createdAt).getTime() + num('FREE_PERIOD_DAYS') * 86400000);
       insert_({ id: uid_(), token: token_(), status: 'REPEAT_BLOCKED', type: type, name: name, email: email, phone: phone, org: clip_(b.org, 100), source: clip_(b.source, 40) });
@@ -371,7 +374,7 @@ function apiRequest_(b) {
 
     var start = new Date(b.start);
     var gPre = type === 'site' ? geocode_(clip_(b.address, 200)) : null;
-    if (isNaN(start) || !slotStillOpen_(type, b.start, gPre && gPre.minutes)) return { ok: false, error: 'slot_taken' };
+    if (isNaN(start) || !slotStillOpen_(type, b.start, gPre && gPre.minutes, paid ? num('ASSESS_MIN') : 0)) return { ok: false, error: 'slot_taken' };
 
     var o = {
       id: uid_(), token: token_(), type: type, start: start, name: name, email: email, phone: phone,
@@ -379,7 +382,7 @@ function apiRequest_(b) {
       approverSelf: b.approverSelf === false ? 'no' : 'yes', approverName: clip_(b.approverName, 80), approverRole: clip_(b.approverRole, 40),
       approverContact: clip_(b.approverContact, 80), approverOnSite: clip_(b.approverOnSite, 20), returning: returning ? 'yes' : 'no',
       topics: clip_((b.topics || []).join(', '), 300), notes: clip_(b.notes, 800), newOwner: b.newOwner ? 'yes' : '',
-      flags: flags.join(' | '), source: clip_(b.source, 40)
+      flags: flags.join(' | '), source: clip_(b.source, 40), plan: paid ? 'assessment' : ''
     };
 
     if (type === 'site') {
@@ -389,7 +392,7 @@ function apiRequest_(b) {
       if (z.zone === 4) return { ok: false, error: 'plan_together' };
       if (z.fee && !b.feeAgreed) return { ok: false, error: 'fee_not_agreed' };
       var lead = (start - now) / 3600000;
-      o.end = siteEnd_(start);
+      o.end = paid ? new Date(start.getTime() + num('ASSESS_MIN') * 60000) : siteEnd_(start);
       o.windowLabel = windowLabel_(start);
       o.address = clip_(b.address, 200); o.unit = clip_(b.unit, 40); o.locationName = clip_(b.locationName, 80);
       o.verifiedAddress = g.formatted; o.driveMin = g.minutes; o.zone = z.zone; o.fee = z.fee;
@@ -458,6 +461,7 @@ function createRemoteEvent_(o) {
 function bookingDescription_(o) {
   var L = [];
   L.push('PASS        ' + o.id);
+  if (o.plan === 'assessment') L.push('SERVICE     Business Technology Assessment · about ' + Math.round(num('ASSESS_MIN') / 60) + ' hrs · $' + num('ASSESS_PRICE') + ' (paid, outside the free-visit rule)');
   if (o.type === 'site') {
     L.push('APPOINTMENT ' + dayLabel_(new Date(o.start)) + ' · ' + timeLabel_(new Date(o.start)));
     L.push('ADDRESS     ✓ ' + o.verifiedAddress + (o.unit ? ' · ' + o.unit : ''));
@@ -509,7 +513,7 @@ function pickSlot_(p) {
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     if (!slotStillOpen_('site', p.start, o.driveMin)) return page_('That time just filled', 'Sorry about that. <a href="' + esc_(prop('BOOK_URL')) + '">See open times</a> or call/text us.');
-    var start = new Date(p.start), end = siteEnd_(start);
+    var start = new Date(p.start), end = o.plan === 'assessment' ? new Date(start.getTime() + num('ASSESS_MIN') * 60000) : siteEnd_(start);
     var ev = cal_().createEvent('[HOLD] Tech Check · ' + o.name, start, end, { location: o.verifiedAddress, description: bookingDescription_(o) });
     save_(o, { start: start, end: end, windowLabel: windowLabel_(start), eventId: ev.getId(), status: 'REQUESTED', holdEnd: holdEndFor_(new Date(), start) });
     syncTravel_(o);
@@ -567,7 +571,7 @@ function adminAccept(id, customerNote, privateNote, waiveFee) {
     var ev = o.eventId ? cal_().getEventById(o.eventId) : null;
     if (!ev) ev = cal_().createEvent('Tech Check', start, new Date(o.end));
     var town = (o.verifiedAddress.split(',')[1] || '').trim();
-    ev.setTitle('Tech Check · On-site · ' + o.name + ' · ' + town);
+    ev.setTitle((o.plan === 'assessment' ? 'Assessment ($' + num('ASSESS_PRICE') + ') · ' : 'Tech Check · On-site · ') + o.name + ' · ' + town);
     ev.setLocation(o.verifiedAddress + (o.unit ? ', ' + o.unit : ''));
     var originalFee = Number(o.fee) || 0, fee = waiveFee ? 0 : o.fee;
     var changes = { customerNote: clip_(customerNote, 300), privateNote: clip_(privateNote, 500), fee: fee };

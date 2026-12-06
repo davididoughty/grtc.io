@@ -87,7 +87,7 @@ function sendRequestReceived_(o) {
   mail_(o.email, 'We\'ve got your request: ' + dayLabel_(new Date(o.start)) + ', ' + timeLabel_(new Date(o.start)), emailShell_('Thanks, ' + first_(o.name) + '. Your time is held.',
     p_('David personally confirms every in-person visit, usually within a few business hours. ' + (soon ? 'Because your visit is coming up soon, he\'ll give you a quick call to confirm it, so we don\'t miss you.' : 'Then he\'ll give you a quick call to go over the details, within one business day, usually sooner.')) +
     passCard_(o, 'REQUESTED', '#d4b678') +
-    kv_([['TRAVEL FEE', o.fee ? '$' + esc_(o.fee) + ' · agreed ' + esc_(fmt(new Date(o.feeAgreedAt), 'MMM d, h:mm a')) : 'None · home area'], ['PAYMENT', o.fee ? payChips_() : '']]) +
+    kv_([['SERVICE', o.plan === 'assessment' ? 'Business Technology Assessment · about ' + Math.round(num('ASSESS_MIN') / 60) + ' hours · $' + num('ASSESS_PRICE') + ' · written plan included' : 'Free Tech Check'], ['TRAVEL FEE', o.fee ? '$' + esc_(o.fee) + ' · agreed ' + esc_(fmt(new Date(o.feeAgreedAt), 'MMM d, h:mm a')) : 'None · home area'], ['PAYMENT', o.fee ? payChips_() : '']]) +
     techCard_() + btn_('Prefer video or phone instead?', prop('BOOK_URL') + '?type=video', false)));
 }
 
@@ -109,7 +109,7 @@ function sendConfirmed_(o, opt) {
   mail_(o.email, 'Confirmed by David: ' + dayLabel_(new Date(o.start)) + ' at ' + timeLabel_(new Date(o.start)), emailShell_('You\'re on the calendar, ' + first_(o.name) + '.',
     p_(intro) + (o.customerNote ? '<div style="padding:14px 16px;border-radius:12px;background:' + BRAND.pale + ';font-style:italic;margin:0 0 12px">"' + esc_(o.customerNote) + '"</div>' : '') +
     passCard_(o, 'CONFIRMED BY DAVID') +
-    kv_([['ACCESS', esc_([o.equipLoc, o.equipAccess].filter(String).join(' · '))], ['TRAVEL FEE', feeRow], ['PAYMENT', payChips_()]]) +
+    kv_([['SERVICE', o.plan === 'assessment' ? 'Business Technology Assessment · $' + num('ASSESS_PRICE') + ' · paid at the visit' : 'Free Tech Check'], ['ACCESS', esc_([o.equipLoc, o.equipAccess].filter(String).join(' · '))], ['TRAVEL FEE', feeRow], ['PAYMENT', payChips_()]]) +
     '<p style="margin:16px 0 8px;font-size:12px;font-weight:700;letter-spacing:.14em;color:' + BRAND.goldText + '">TO MAKE THE MOST OF A QUICK VISIT</p>' +
     '<ul style="margin:0 0 12px;padding-left:18px;font-size:14px;line-height:1.6"><li>Know where your modem and router are.</li><li>Have your internet provider\'s name handy (and the account holder, if that\'s someone else).</li><li>Have the person who usually handles your technology there, or reachable by phone.</li></ul>' +
     btn_('Reschedule or cancel', manageLink_(o)) + btn_('Text David', textLink_(), false) + techCard_() +
