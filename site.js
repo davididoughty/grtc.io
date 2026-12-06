@@ -3,6 +3,13 @@
   var root = document.documentElement;
   root.classList.add('js');
   function init() {
+    // Sections marked m-collapse start closed on phones and stay open (and fixed) on larger screens.
+    var cmq = window.matchMedia('(max-width: 780px)');
+    Array.prototype.forEach.call(document.querySelectorAll('details.m-collapse'), function (d) {
+      if (d.classList.contains('mc-all') || cmq.matches) d.open = false;
+      var sum = d.querySelector('summary');
+      if (sum && !d.classList.contains('mc-all')) sum.addEventListener('click', function (e) { if (!cmq.matches) e.preventDefault(); });
+    });
     var toggle = document.querySelector('.nav-toggle');
     var nav = document.getElementById('site-nav');
     var y = document.getElementById('year');
