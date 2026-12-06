@@ -341,3 +341,7 @@ details.faq p{margin:10px 0 0;color:var(--muted)}
 .service-link .price-hint{display:block;margin-top:6px;font-style:normal;font-size:.8rem;font-weight:600;color:var(--forest);letter-spacing:.01em}
 .offer .price-hint{font-size:.9rem;font-weight:600;color:var(--forest)}.offer-dark .price-hint{color:var(--gold-light)}
 .start-here h2{margin:6px 0 10px}.start-here>p:not(.eyebrow):not(.cta-book){max-width:560px;margin:0 auto 18px}
+
+.pagehead>p.head-meta{margin:18px auto 0;font-size:.82rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--gold)}
+.job-list li{margin-bottom:10px;line-height:1.6}.job-list strong{color:var(--ink)}
+.gold-panel .panel-price{font-size:1.5rem;font-weight:600;margin:4px 0 6px}
