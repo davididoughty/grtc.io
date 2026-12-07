@@ -807,16 +807,16 @@ function logDriveHome_(o, leaveAt) {
     var d = f.getDirections(), leg = d.routes && d.routes.length ? d.routes[0].legs[0] : null;
     if (leg) { minutes = Math.round(((leg.duration_in_traffic || leg.duration).value) / 60); miles = Math.round(leg.distance.value / 160.934) / 10; }
   } catch (e) { console.warn('drive home estimate failed, using drive out', e); }
-  // After-hours return: last stop of the day, a priority or emergency visit, leaving after close of business.
+  // After-hours return: a priority or emergency visit that ends after close of business, wherever David heads next.
   var urgent = Number(o.priorityFee) > 0 || /priority|emergency/i.test(o.visitKind || '');
-  var returnFee = !next && urgent && leaveAt > closeOfBusiness_(leaveAt) ? (Number(o.fee) || 0) : 0;
+  var returnFee = urgent && leaveAt > closeOfBusiness_(leaveAt) ? (Number(o.fee) || 0) : 0;
   var to = next ? 'next:' + next.id : 'home';
   save_(o, { homeLegAt: leaveAt, homeLegTo: to, homeDriveMin: minutes, homeMiles: miles, returnFee: returnFee });
   try {
     var town = (String(o.verifiedAddress).split(',')[1] || '').trim();
     var ev = cal_().createEvent('🚗 Logged: ' + (next ? 'to next visit' : 'drive home') + ' from ' + town + ' · ' + minutes + ' min' + (miles !== '' ? ' · ' + miles + ' mi' : '') + ' · ' + o.id,
       leaveAt, new Date(leaveAt.getTime() + minutes * 60000),
-      { description: 'Logged when the visit ended (Google Maps estimate for this departure).\nFROM  ' + o.verifiedAddress + '\nTO    ' + dest + (returnFee ? '\nAFTER-HOURS RETURN  $' + returnFee + ' (same as travel out)' : '') + '\n\nPrivate to you.' });
+      { description: 'Logged when the visit ended (Google Maps estimate for this departure).\nFROM  ' + o.verifiedAddress + '\nTO    ' + (next ? 'your next visit' : 'home') + (returnFee ? '\nAFTER-HOURS RETURN  $' + returnFee + ' (same as travel out)' : '') + '\n\nPrivate to you.' });
     try { ev.setVisibility(CalendarApp.Visibility.PRIVATE); ev.setColor(CalendarApp.EventColor.GRAY); ev.removeAllReminders(); } catch (e) { }
   } catch (e) { console.warn('drive log event', e); }
   return { to: next ? 'next' : 'home', minutes: minutes, miles: miles === '' ? '?' : miles, returnFee: returnFee };
