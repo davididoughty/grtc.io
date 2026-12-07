@@ -35,7 +35,7 @@ var DEFAULTS = {
   RESPONSE_BUSINESS_HOURS: '4', HOLD_BUSINESS_HOURS: '6', LOCK_HOURS_BEFORE: '30',
   EMAIL_CONFIRM_MINUTES: '30',
   FREE_PERIOD_DAYS: '183',
-  PRIORITY_FEE: '75', PRIORITY_MIN_HOURS: '4', PRIORITY_HOLD_HOURS: '2', FEATURE_PRIORITY: 'on',
+  PRIORITY_FEE: '75', PRIORITY_MIN_HOURS: '4', PRIORITY_HOLD_HOURS: '2', NEXT_SITE_GAP_MIN: '120', MILEAGE_SUMMARY: 'on', FEATURE_PRIORITY: 'on',
   FEATURE_FEES: 'on', FEATURE_CALL_GATE: 'on', FEATURE_ELIGIBILITY: 'on',
   FEATURE_SEEN_BEFORE: 'on', FEATURE_SUMMARY: 'on', FEATURE_CONTACTS: 'off', FEATURE_HUBSPOT: 'off'
 };
@@ -116,7 +116,7 @@ var COLS = ['id', 'token', 'createdAt', 'updatedAt', 'status', 'type', 'start', 
   'approverContact', 'approverOnSite', 'returning', 'address', 'unit', 'locationName', 'verifiedAddress',
   'driveMin', 'zone', 'fee', 'feeAgreedAt', 'parking', 'equipLoc', 'equipAccess', 'isp', 'accountHolder',
   'notes', 'topics', 'newOwner', 'callFirst', 'flags', 'holdEnd', 'eventId', 'callEventId', 'customerNote',
-  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp', 'leaveBy', 'travelCheck2', 'travelCheck1', 'safetyExtendMin', 'safetyPingAt', 'safetyAlertAt', 'arrivedGeo', 'plan', 'priorityFee'];
+  'privateNote', 'callOutcome', 'remind24', 'remind2', 'meetUrl', 'source', 'onMyWayAt', 'arrivedAt', 'doneAt', 'wrapUp', 'leaveBy', 'travelCheck2', 'travelCheck1', 'safetyExtendMin', 'safetyPingAt', 'safetyAlertAt', 'arrivedGeo', 'plan', 'priorityFee', 'visitKind', 'homeLegAt', 'homeLegTo', 'homeDriveMin', 'homeMiles', 'returnFee'];
 
 var SHEET_CACHE_ = null, ROWS_CACHE_ = null;
 var TEXT_COLS = ['id', 'token', 'windowLabel', 'name', 'email', 'phone', 'unit', 'address', 'verifiedAddress', 'org', 'locationName', 'isp', 'accountHolder', 'parking', 'notes', 'customerNote', 'privateNote', 'callOutcome', 'wrapUp'];
@@ -784,6 +784,58 @@ function syncTravel_(o) {
   } catch (e) { console.warn('syncTravel_', e); }
 }
 
+// ---------------------------------------------------------------- drive home (logged when a visit ends)
+// Where David goes next: the next in-person visit that day if it starts within NEXT_SITE_GAP_MIN, else home.
+function nextVisitAfter_(o, from) {
+  var d0 = dayStart_(from).getTime(), gap = num('NEXT_SITE_GAP_MIN') * 60000, best = null;
+  rows_().forEach(function (r) {
+    if (r.id === o.id || r.type !== 'site' || ['CONFIRMED', 'VERIFIED'].indexOf(r.status) < 0 || !r.start) return;
+    var s = new Date(r.start);
+    if (dayStart_(s).getTime() !== d0 || s < from || s - from > gap) return;
+    if (!best || s < new Date(best.start)) best = r;
+  });
+  return best;
+}
+function closeOfBusiness_(d) { return at_(d, HOURS[d.getDay()][1]); }
+function logDriveHome_(o, leaveAt) {
+  if (!o || o.type !== 'site' || o.homeLegAt) return null;
+  var next = nextVisitAfter_(o, leaveAt), dest = next ? next.verifiedAddress : prop('BASE_ADDRESS');
+  var minutes = Number(o.driveMin) || num('TRAVEL_DEFAULT_MIN'), miles = '';
+  try {
+    var f = Maps.newDirectionFinder().setOrigin(o.verifiedAddress).setDestination(dest).setMode(Maps.DirectionFinder.Mode.DRIVING);
+    if (leaveAt > new Date()) f.setDepart(leaveAt);
+    var d = f.getDirections(), leg = d.routes && d.routes.length ? d.routes[0].legs[0] : null;
+    if (leg) { minutes = Math.round(((leg.duration_in_traffic || leg.duration).value) / 60); miles = Math.round(leg.distance.value / 160.934) / 10; }
+  } catch (e) { console.warn('drive home estimate failed, using drive out', e); }
+  // After-hours return: a priority or emergency visit that ends after close of business, wherever David heads next.
+  var urgent = Number(o.priorityFee) > 0 || /priority|emergency/i.test(o.visitKind || '');
+  var returnFee = urgent && leaveAt > closeOfBusiness_(leaveAt) ? (Number(o.fee) || 0) : 0;
+  var to = next ? 'next:' + next.id : 'home';
+  save_(o, { homeLegAt: leaveAt, homeLegTo: to, homeDriveMin: minutes, homeMiles: miles, returnFee: returnFee });
+  try {
+    var town = (String(o.verifiedAddress).split(',')[1] || '').trim();
+    var ev = cal_().createEvent('🚗 Logged: ' + (next ? 'to next visit' : 'drive home') + ' from ' + town + ' · ' + minutes + ' min' + (miles !== '' ? ' · ' + miles + ' mi' : '') + ' · ' + o.id,
+      leaveAt, new Date(leaveAt.getTime() + minutes * 60000),
+      { description: 'Logged when the visit ended (Google Maps estimate for this departure).\nFROM  ' + o.verifiedAddress + '\nTO    ' + (next ? 'your next visit' : 'home') + (returnFee ? '\nAFTER-HOURS RETURN  $' + returnFee + ' (same as travel out)' : '') + '\n\nPrivate to you.' });
+    try { ev.setVisibility(CalendarApp.Visibility.PRIVATE); ev.setColor(CalendarApp.EventColor.GRAY); ev.removeAllReminders(); } catch (e) { }
+  } catch (e) { console.warn('drive log event', e); }
+  return { to: next ? 'next' : 'home', minutes: minutes, miles: miles === '' ? '?' : miles, returnFee: returnFee };
+}
+// First of each month: mileage summary for the previous month (for taxes).
+function mileageSummary_(now) {
+  var m0 = new Date(now.getFullYear(), now.getMonth() - 1, 1), m1 = new Date(now.getFullYear(), now.getMonth(), 1);
+  var rows = rows_().filter(function (r) { return r.type === 'site' && r.homeLegAt && new Date(r.homeLegAt) >= m0 && new Date(r.homeLegAt) < m1; });
+  var out = 0, back = 0, fees = 0;
+  rows.forEach(function (r) { back += Number(r.homeMiles) || 0; fees += Number(r.returnFee) || 0; });
+  var html = '<p>' + rows.length + ' in-person visit' + (rows.length === 1 ? '' : 's') + ' in ' + fmt(m0, 'MMMM yyyy') + '.</p>' +
+    '<p><b>Logged return legs:</b> ' + Math.round(back * 10) / 10 + ' miles. Drives out are about the same, so roughly ' + Math.round(back * 2) + ' miles in total.</p>' +
+    '<p><b>After-hours return fees charged:</b> $' + fees + '</p>' +
+    '<table cellpadding="6" style="border-collapse:collapse;font-size:13px">' + rows.map(function (r) {
+      return '<tr><td>' + esc_(fmt(new Date(r.homeLegAt), 'MMM d')) + '</td><td>' + esc_(r.name) + '</td><td>' + esc_(r.homeMiles) + ' mi</td><td>' + esc_(r.homeDriveMin) + ' min</td><td>' + (r.homeLegTo === 'home' ? 'home' : 'next visit') + '</td></tr>';
+    }).join('') + '</table><p style="color:#666;font-size:12px">From Google Maps estimates logged when each visit ended. Keep your own odometer log if your tax preparer asks for one.</p>';
+  mail_(owner(), 'Mileage summary · ' + fmt(m0, 'MMMM yyyy'), emailShell_('Mileage for ' + fmt(m0, 'MMMM'), html, false));
+}
+
 // ---------------------------------------------------------------- visit day (David's three taps)
 function visitGuard_(id) {
   guard_();
@@ -847,10 +899,12 @@ function adminDone(id, wrapUp, sendRecap) {
   if (o.doneAt) return { ok: true, msg: 'Already completed at ' + fmt(new Date(o.doneAt), 'h:mm a') + '.' };
   var lines = String(wrapUp || '').split(/\n+/).map(function (l) { return l.replace(/^[\s•\-*]+/, '').trim(); }).filter(String).slice(0, 8);
   save_(o, { doneAt: new Date(), arrivedAt: o.arrivedAt || '', wrapUp: clip_(lines.join('\n'), 1500), status: 'COMPLETED' });
+  var leg = o.type === 'site' ? logDriveHome_(o, new Date()) : null;
   var ev = o.eventId ? cal_().getEventById(o.eventId) : null;
   if (ev) { try { ev.setDescription(ev.getDescription().replace(/STATUS .*$/m, 'STATUS      Completed ' + fmt(new Date(), 'MMM d h:mm a'))); } catch (e) { } }
   if (sendRecap !== false && lines.length) sendWrapUp_(o, lines);
-  return { ok: true, msg: 'Visit completed' + (sendRecap !== false && lines.length ? ' and recap sent to ' + o.name : '') + '.' };
+  return { ok: true, msg: 'Visit completed' + (sendRecap !== false && lines.length ? ' and recap sent to ' + o.name : '') + '.' +
+    (leg ? ' Drive ' + (leg.to === 'home' ? 'home' : 'to your next visit') + ' logged: ' + leg.minutes + ' min, ' + leg.miles + ' mi' + (leg.returnFee ? ', after-hours return $' + leg.returnFee : '') + '.' : '') };
 }
 
 // ---------------------------------------------------------------- owner override + test cleanup
@@ -867,8 +921,11 @@ function adminBookAnything(f) {
   var o = {
     id: uid_(), token: token_(), type: type, start: start, end: new Date(start.getTime() + len * 60000), name: name, email: email,
     phone: clip_(f.phone, 30), org: clip_(f.org, 100), notes: clip_(f.notes, 800), source: 'owner', returning: 'yes',
-    flags: 'Booked by David (override)', windowLabel: windowLabel_(start), status: type === 'site' ? 'VERIFIED' : 'BOOKED', callOutcome: 'Owner booking'
+    flags: 'Booked by David (override)', windowLabel: windowLabel_(start), status: type === 'site' ? 'VERIFIED' : 'BOOKED', callOutcome: 'Owner booking',
+    visitKind: ['priority', 'emergency'].indexOf(f.kind) > -1 ? f.kind : ''
   };
+  if (o.visitKind) o.flags += ' | ' + o.visitKind.toUpperCase() + ' visit';
+  var clashes = busyList_(new Date(start.getTime() - 3 * 3600000), new Date(o.end.getTime() + 3 * 3600000)).filter(function (b) { return !b.travel && start < b.e && o.end > b.s; });
   if (type === 'site') {
     var g = f.address ? geocode_(clip_(f.address, 200)) : { ok: false };
     o.address = clip_(f.address, 200); o.verifiedAddress = g.ok ? g.formatted : o.address; o.driveMin = g.ok ? g.minutes : '';
@@ -886,7 +943,8 @@ function adminBookAnything(f) {
     if (invite) sendBooked_(o);
   }
   CacheService.getScriptCache().remove('slots:' + type + ':0');
-  return { ok: true, msg: 'Booked: ' + name + ' · ' + dayLabel_(start) + ' ' + timeLabel_(start) + (invite ? ' · invite sent' : ' · no invite'), id: o.id };
+  return { ok: true, msg: 'Booked: ' + name + ' · ' + dayLabel_(start) + ' ' + timeLabel_(start) + (invite ? ' · invite sent' : ' · no invite') +
+    (clashes.length ? ' · Heads up: overlaps ' + clashes.map(function (b) { return '"' + b.title + '"'; }).slice(0, 2).join(', ') : ''), id: o.id };
 }
 // Test bookings use plus-addresses on the GRTC domain, e.g. david+test1@...; this clears them all.
 function isTestEmail_(email) {
@@ -1063,8 +1121,17 @@ function tick() {
   ensureTriggers_();
   if (!lock.tryLock(10000)) return;
   try {
+    var mk = fmt(now, 'yyyy-MM-dd').slice(0, 7), sp = PropertiesService.getScriptProperties();
+    if (on('MILEAGE_SUMMARY') && now.getDate() === 1 && now.getHours() >= 7 && sp.getProperty('MILEAGE_SENT') !== mk) { sp.setProperty('MILEAGE_SENT', mk); mileageSummary_(now); }
+  } catch (e) { console.warn('mileage summary', e); }
+  try {
     rows_().forEach(function (o) {
       var start = o.start ? new Date(o.start) : null;
+      // Forgot to tap Done? Log the drive from the scheduled end (plus any safety-check extension) 2 hours later.
+      if (o.type === 'site' && ['CONFIRMED', 'VERIFIED'].indexOf(o.status) > -1 && !o.homeLegAt && o.end) {
+        var endAt = new Date(new Date(o.end).getTime() + (num('SITE_WRAP_MIN') + (Number(o.safetyExtendMin) || 0)) * 60000);
+        if (now - endAt > 2 * 3600000) try { logDriveHome_(o, endAt); } catch (e) { console.warn('auto drive log', e); }
+      }
       if (o.status === 'PENDING_EMAIL' && now - new Date(o.createdAt) > num('EMAIL_CONFIRM_MINUTES') * 60000) {
         removeEvent_(o.eventId); removeTravel_(o); save_(o, { status: 'EXPIRED_UNCONFIRMED', eventId: '' });
       } else if (o.status === 'REQUESTED' && o.holdEnd && now > new Date(o.holdEnd)) {
